@@ -68,7 +68,8 @@ def wrapper_archive(binding_path,binding,archive):
 def sie_source_inventory():
     paths=list((ROOT/'hw/ip/usb/src/main').rglob('*.scala'))
     paths += [ROOT/p for p in ('hw/ip/usb/formal/UsbSiePacketContract.scala',
-        'hw/lib/src/main/scala/deadhorse/lib/Cdc.scala','hw/ip/usb/formal/sie_packet_contract.py',
+        'hw/lib/src/main/scala/deadhorse/lib/Cdc.scala','hw/lib/src/main/scala/deadhorse/lib/ResetDistribution.scala',
+        'hw/ip/usb/formal/sie_packet_contract.py',
         'hw/ip/usb/formal/packet_partition.py','hw/ip/usb/formal/packet_decompose.py','tools/formal.py','build.sbt')]
     paths += [p for p in (ROOT/'hw/vendor/usb').rglob('*') if p.is_file() and '__pycache__' not in p.parts]
     return {p.relative_to(ROOT).as_posix() for p in paths}
@@ -91,6 +92,7 @@ def sie_evidence(proof_path,binding_path,archive_path):
         raise ValueError('Stale wrapper binder')
     if set(proof['source_sha256'])!=sie_source_inventory():raise ValueError('Incomplete SIE proof source inventory')
     required=set(proof['source_sha256'])|{'build/t19/regmap/usb_regs.json',
+        'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbSieCompositionSpec.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbWireHost.scala'}
     if set(binding['current_source_sha256'])!=required:raise ValueError('Incomplete wrapper source inventory')
@@ -126,6 +128,7 @@ def sie_evidence(proof_path,binding_path,archive_path):
 
 def simulation_sources():
     paths=[ROOT/p for p in ('build.sbt','tools/sbt.py','tools/env/lock.json','build/t19/regmap/usb_regs.json')]
+    paths.append(ROOT/'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala')
     for folder in ('project','hw/ip/usb/src','hw/lib/src/main','hw/top/stubs','hw/vendor/usb','build/vendor/usb/rtl'):
         paths.extend(p for p in (ROOT/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
     return {p.relative_to(ROOT).as_posix():digest(p) for p in sorted(set(paths))}
@@ -259,6 +262,7 @@ def sampling_evidence(manifest_path,top,sources):
     sampling_markers(simulation,log.read_text())
     if 'USB_SAMPLING_ROOT_RESET after_traffic=1 release=1' not in log.read_text():raise ValueError('Missing reset witness')
     roles={};emission=None;witness_sources={'hw/ip/usb/formal/sampling_witness.py','hw/ip/usb/formal/packet_receipt.py',
+        'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbSamplingSpec.scala','hw/ip/usb/src/test/scala/deadhorse/usb/UsbWireHost.scala'}
     for name in witness['proofs']:
         path=local(name,True);proof=json.loads(path.read_text());role=proof.get('role')

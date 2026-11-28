@@ -9,9 +9,11 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
 PREFIX = 'i_chip_core.soc.'
 
 
@@ -110,6 +112,11 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     start = time.monotonic()
     receipt = json.loads((mapped / 'result.json').read_text())
+    map_inputs={str(mapped/name):sha(mapped/name) for name in
+                ('result.json','canonical.json','mapped.v','analog-sockets.json')}
+    if 'reset_distribution' in receipt:
+        from tools.physical.reset_distribute import validate_distribution
+        validate_distribution(mapped)
     assert receipt['status'] == 'mapped'
     assert sha(mapped / 'canonical.json') == receipt['mapped_sha256']
     assert sha(mapped / 'mapped.v') == receipt['verilog_sha256']
@@ -193,6 +200,10 @@ def main():
         else:
             raise AssertionError('Mutation accepted: ' + label)
     (out / 'correspondence.json').write_text(json.dumps(correspondence))
+    if any(sha(Path(p))!=h for p,h in map_inputs.items()):
+        raise ValueError('Production mapping changed during chip preparation')
+    if 'reset_distribution' in receipt:
+        validate_distribution(mapped)
     inputs = [Path(__file__), mapped / 'result.json', mapped / 'canonical.json',
               mapped / 'analog-sockets.json', assembly, assembly_receipt_path, lib]
     inputs += [fresh / name.split('/emit/', 1)[1] for name in receipt['emitted_sha256']]

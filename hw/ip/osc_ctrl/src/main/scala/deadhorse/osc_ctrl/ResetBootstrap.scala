@@ -12,6 +12,7 @@ class ResetBootstrap(stableEdges: Int=8,qualifiedResets: Boolean=false) extends 
   protected def coldSource(value: Bool): Bool=value
   protected def clockSelection(held: Bool,raw: Bool): Bool=held
   protected def qualifiedRelease(value: Bool,raw: Bool): Bool=value
+  protected def stableOutput(registered: Bool, decoded: Bool): Bool=registered
   require(stableEdges>=4)
   val rcClock=IO(Input(Clock()));val externalAonClock=IO(Input(Clock()))
   val externalReset_n=IO(Input(Bool()));val supplyReset_n=IO(Input(Bool()))
@@ -38,9 +39,11 @@ class ResetBootstrap(stableEdges: Int=8,qualifiedResets: Boolean=false) extends 
     when(released) {locked:=true.B}
     frozen:=locked && (if(qualifiedResets) released else true.B)
     val edges=RegInit(0.U(log2Ceil(stableEdges+1).W))
+    val stable=RegInit(false.B);dontTouch(stable)
     when(locked && edges<stableEdges.U) {edges:=edges+1.U}
-    if(qualifiedResets) when(!released) {locked:=false.B;edges:=0.U}
-    aonReset_n:=qualifiedRelease(released && locked && edges===stableEdges.U,raw)
+    when(locked && edges===(stableEdges-1).U) {stable:=true.B}
+    if(qualifiedResets) when(!released) {locked:=false.B;edges:=0.U;stable:=false.B}
+    aonReset_n:=qualifiedRelease(released && stableOutput(stable,locked && edges===stableEdges.U),raw)
   }
   // Intentionally outside the reset they help select. They are always sampled
   // before locked can assert; no consumers leave reset before qualification.

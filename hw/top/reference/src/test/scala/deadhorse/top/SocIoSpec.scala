@@ -18,7 +18,7 @@ class SocIoSpec extends AnyFunSuite with ChiselSim with SocDebugLintConfiguratio
     bus.req.poke(true.B);bus.bits.addr.poke(addr.U);bus.bits.we.poke(write.B)
     bus.bits.wdata.poke(data.U);bus.bits.be.poke(be.U);bus.bits.origin.poke(origin.U)
   }
-  def reset(d: SocI1Peripherals): Unit = {
+  def reset(d: SocI1Peripherals, qualifyAonFirst: Boolean=false): Unit = {
     SocTestPorts.idle(d)
     drive(d.main,0);drive(d.pins.lite,0);d.main.req.poke(false.B);d.pins.lite.req.poke(false.B)
     d.coldReset_n.poke(false.B);d.warmReset_n.poke(false.B);d.mainServiceReset_n.poke(false.B)
@@ -31,24 +31,31 @@ class SocIoSpec extends AnyFunSuite with ChiselSim with SocDebugLintConfiguratio
     d.pins.liteHalted.poke(true.B);d.pins.resetReason.poke(0.U);d.pins.crashCount.poke(0.U)
     SocInactiveTestInputs.drive(d.pins.inactive,0)
     tick(d,4)
-    d.coldReset_n.poke(true.B);d.warmReset_n.poke(true.B);d.mainServiceReset_n.poke(true.B)
+    d.coldReset_n.poke(true.B);d.warmReset_n.poke(true.B)
+    if(qualifyAonFirst) {
+      d.pins.aonServiceReset_n.poke(true.B)
+      d.pins.aonClock.step(40)
+    }
+    d.mainServiceReset_n.poke(true.B)
     d.pins.aonServiceReset_n.poke(true.B);d.pins.usbServiceReset_n.poke(true.B);tick(d,40)
   }
   def access(d: SocI1Peripherals,bus: LocalBus,address: BigInt,write: Boolean=false,data: BigInt=0,
-             be: Int=15): (BigInt,Boolean,Int) = {
+             be: Int=15,mainEdgesOnly: Boolean=false): (BigInt,Boolean,Int) = {
+    require(!mainEdgesOnly || (bus eq d.main))
+    def advance(n: Int=1): Unit=if(mainEdgesOnly) d.mainClock.step(n) else tick(d,n)
     drive(bus,address,write,data,be)
     var cycles=0
-    while(!high(bus.gnt)) {tick(d);cycles+=1;assert(cycles<256,"I1_GRANT_TIMEOUT")}
+    while(!high(bus.gnt)) {advance();cycles+=1;assert(cycles<256,"I1_GRANT_TIMEOUT")}
     val period=1
     // Acceptance and a one-cycle response are measured in the requester's
     // clock domain, including when AON is slower than the main test clock.
-    tick(d,period);bus.req.poke(false.B)
-    while(!high(bus.rvalid)) {tick(d);cycles+=1;assert(cycles<512,"I1_RESPONSE_TIMEOUT")}
+    advance(period);bus.req.poke(false.B)
+    while(!high(bus.rvalid)) {advance();cycles+=1;assert(cycles<512,"I1_RESPONSE_TIMEOUT")}
     val result=(bus.rdata.peek().litValue,high(bus.err),cycles)
-    tick(d,2*period);assert(!high(bus.rvalid),"I1_DUPLICATE_REPLY");result
+    advance(2*period);assert(!high(bus.rvalid),"I1_DUPLICATE_REPLY");result
   }
-  def good(d: SocI1Peripherals,bus: LocalBus,address: BigInt,write: Boolean=false,data: BigInt=0,be: Int=15): BigInt = {
-    val(v,e,_)=access(d,bus,address,write,data,be);assert(!e,s"I1_BUS_ERROR $address");v
+  def good(d: SocI1Peripherals,bus: LocalBus,address: BigInt,write: Boolean=false,data: BigInt=0,be: Int=15,mainEdgesOnly: Boolean=false): BigInt = {
+    val(v,e,_)=access(d,bus,address,write,data,be,mainEdgesOnly=mainEdgesOnly);assert(!e,s"I1_BUS_ERROR $address");v
   }
   test("functional I/O decode, ownership, pad outputs and timer IRQ") {
     simulateRaw(new SocPeripheralBusTest(SocTestFiles.description,SocProduction.config(realUsb=false))) { d =>

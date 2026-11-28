@@ -66,7 +66,7 @@ class Uart(json: String, fifoDepth: Int = 8, base: BigInt = 0) extends RawModule
     val txBusy = RegInit(false.B); val rxBusy = RegInit(false.B)
     val txPin = RegInit(true.B)
     val txFrame = Reg(UInt(10.W)); val txIndex = RegInit(0.U(4.W))
-    val rxFrame = RegInit(0.U(8.W)); val rxIndex = RegInit(0.U(4.W))
+    val rxFrame = Reg(UInt(8.W)); val rxIndex = RegInit(0.U(4.W))
     val txLow = RegInit(0.U(8.W)); val txHigh = RegInit(0.U(8.W))
     val rxLow = RegInit(0.U(8.W)); val rxHigh = RegInit(0.U(8.W))
     val txLowCarry = RegInit(false.B); val rxLowCarry = RegInit(false.B)

@@ -41,7 +41,8 @@ class SpiHost(json: String, fifoDepth: Int = 16, base: BigInt = 0) extends RawMo
     val timestamp = RegInit(0.U(32.W))
     val timer = RegInit(0.U(8.W)); val edge = RegInit(0.U(4.W))
     val remaining = RegInit(0.U(5.W))
-    val txShift = RegInit(0.U(8.W)); val rxShift = RegInit(0.U(8.W))
+    // START initializes both before the reset-cleared transfer state uses them.
+    val txShift = Reg(UInt(8.W)); val rxShift = Reg(UInt(8.W))
     val pointerWidth = log2Ceil(fifoDepth); val countWidth = log2Ceil(fifoDepth + 1)
     val txWords = Reg(Vec(fifoDepth, UInt(8.W))); val rxWords = Reg(Vec(fifoDepth, UInt(8.W)))
     val txRead = RegInit(0.U(pointerWidth.W)); val txWrite = RegInit(0.U(pointerWidth.W))

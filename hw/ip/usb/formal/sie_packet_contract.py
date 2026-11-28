@@ -14,6 +14,7 @@ def run(output):
     output=output.resolve();output.relative_to(ROOT/'build');output.mkdir(parents=True,exist_ok=False)
     sources=list((ROOT/'hw/ip/usb/src/main').rglob('*.scala'))
     sources += [ROOT/'hw/ip/usb/formal/UsbSiePacketContract.scala',ROOT/'hw/lib/src/main/scala/deadhorse/lib/Cdc.scala',
+                ROOT/'hw/lib/src/main/scala/deadhorse/lib/ResetDistribution.scala',
                 Path(__file__),Path(__file__).with_name('packet_partition.py'),Path(__file__).with_name('packet_decompose.py'),
                 ROOT/'tools/formal.py', ROOT/'build.sbt']
     sources += [p for p in (ROOT/'hw/vendor/usb').rglob('*') if p.is_file() and '__pycache__' not in p.parts]
@@ -53,6 +54,37 @@ def run(output):
     return receipt
 
 
+def distribution_binding(model, instance, clock, parent, consumer):
+    nets = model['netnames']
+    cells = model['cells']
+    def bit(name):
+        bits = nets[name]['bits']
+        if len(bits) != 1 or not isinstance(bits[0], int):
+            raise ValueError('Invalid release identity: ' + name)
+        return bits
+    source, clk = bit(parent), bit(clock)
+    first = bit(instance + '.release_stage_0')
+    second = bit(instance + '.release_stage_1')
+    if len({clk[0], source[0], first[0], second[0]}) != 4:
+        raise ValueError('Mixed release stage identities')
+    if (bit(instance + '.parent_n') != source or bit(instance + '.clk') != clk or
+            bit(instance + '.released') != second or bit(consumer) != second):
+        raise ValueError('Wrong release path to ' + consumer)
+    stages = []
+    for data, q in ((['1'], first), (first, second)):
+        drivers = [(name, c) for name, c in cells.items() if c['connections'].get('Q') == q]
+        if len(drivers) != 1:
+            raise ValueError('Missing or ambiguous release flop')
+        name, cell = drivers[0]
+        expected = dict(CLK=clk, ALOAD=source, AD=['0'], D=data, Q=q)
+        if (cell['type'] != '$aldff' or cell['connections'] != expected or
+                {k: int(v, 2) for k, v in cell['parameters'].items()} !=
+                dict(WIDTH=1, ALOAD_POLARITY=0, CLK_POLARITY=1)):
+            raise ValueError('Wrong release flop clock, reset, or data: ' + name)
+        stages.append(name)
+    return dict(clock=clock, parent=parent, consumer=consumer, stages=stages)
+
+
 def bind_wrapper(output, proof, regmap, simulate=False):
     """Bind the proved engine interface to the freshly emitted USB wrapper."""
     output=output.resolve();output.relative_to(ROOT/'build');output.mkdir(parents=True,exist_ok=False)
@@ -60,6 +92,8 @@ def bind_wrapper(output, proof, regmap, simulate=False):
         binder_sha256=digest(Path(__file__)))
     bound={p:digest(ROOT/p) for p in prior['source_sha256']}
     bound[str(regmap.resolve().relative_to(ROOT))]=digest(regmap)
+    seed=ROOT/'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala'
+    bound[seed.relative_to(ROOT).as_posix()]=digest(seed)
     for name in ('UsbSieCompositionSpec.scala','UsbWireHost.scala'):
         path=ROOT/'hw/ip/usb/src/test/scala/deadhorse/usb'/name;bound[str(path.relative_to(ROOT))]=digest(path)
     receipt['current_source_sha256']=bound
@@ -89,8 +123,14 @@ def bind_wrapper(output, proof, regmap, simulate=False):
             'prep -top Usb -flatten',f'write_json {modelpath}'])+'\n')
         execute(['yosys','-Q','-T','-s',script],output/'prepare.log').check_returncode()
         model=json.loads(modelpath.read_text())['modules']['Usb'];nets=model['netnames'];cells=model['cells']
+        engine_release='engine.engineReset_engineConsumerRelease'
+        for instance,clock,parent,consumer in (
+                (engine_release,'usbClock','engine.release_0.released','engine.cadence.reset_n'),
+                ('appUp_appConsumerRelease','appClock','appRoot_r.released','registers.reset_n')):
+            receipt['bindings'][instance]=distribution_binding(model,instance,clock,parent,consumer)
         equal=[('engine.clk','usbClock'),('engine.cadence.clk','usbClock'),
-               ('engine.cadence.reset_n','engine.release_0.released'),
+               ('engine.cadence.reset_n',engine_release+'.released'),
+               ('engine.control.reset_n',engine_release+'.released'),('engine.sie.rstn_i',engine_release+'.released'),
                ('engine.in.bitEnable','engine.cadence.enable'),('engine.out.bitEnable','engine.cadence.enable'),
                ('engine.in.reset_n','engine.inRelease.released'),('engine.out.reset_n','engine.outRelease.released'),
                ('engine.inRelease.clk','usbClock'),('engine.outRelease.clk','usbClock'),
@@ -107,9 +147,9 @@ def bind_wrapper(output, proof, regmap, simulate=False):
             if len(drivers)!=1:raise ValueError('Ambiguous reset cone')
             c=drivers[0]['connections'];return factors(c['A'],(*seen,key))|factors(c['B'],(*seen,key))
         for block in ('in','out'):
-            pin='engine.'+block+'Release.reset_n';root=tuple(nets['engine.release_0.released']['bits'])
+            pin='engine.'+block+'Release.reset_n';root=tuple(nets[engine_release+'.released']['bits'])
             if root not in factors(nets[pin]['bits']):raise ValueError('Buffer reset can outlive engine reset')
-            receipt['bindings'][pin]=dict(required_factor='engine.release_0.released')
+            receipt['bindings'][pin]=dict(required_factor=engine_release+'.released')
         for block in ('in','out'):
             if len(nets['engine.'+block+'.memory.readAddress']['bits'])!=5:
                 raise ValueError('Wrapper is not the proved 16-byte production geometry')

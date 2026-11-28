@@ -138,3 +138,12 @@ proofs remain deferred and unproved; original formal entrypoints remain strict.
 Neither CI tier was run for this closeout. The T33 report records exact evidence,
 an initial inherited-test scope error and the corrected case selection. Physical
 clock/reset qualification and I3 remain open.
+## T44 bootstrap reset predicate
+
+The terminal stability predicate is registered on the same selected clock as
+the existing lock and edge counter; its externally visible release cycle is
+unchanged. `hw/lib/formal/reset_source.py --case bootstrap` and
+`--case bootstrap-qualified` compare it with the former decoded predicate and
+reject a one-edge delay. This is a local state invariant over an arbitrary
+selected-edge stream, with arbitrary reset/qualification after initial reset.
+It does not certify the clock mux, source phase, pulse widths or analog timing.

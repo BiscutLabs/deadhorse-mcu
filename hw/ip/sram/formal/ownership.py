@@ -18,11 +18,12 @@ def main(output):
     files=[ROOT/p for p in ('hw/ip/sram/src/main/scala/deadhorse/sram/Sram.scala',
         'hw/ip/sram/src/main/scala/deadhorse/sram/SramBist.scala','hw/lib/src/main/scala/deadhorse/lib/Cdc.scala',
         'hw/lib/src/main/scala/deadhorse/lib/CdcEpoch.scala',
+        'hw/lib/src/main/scala/deadhorse/lib/ResetDistribution.scala',
         'hw/ip/sram/formal/SramOwnershipFormal.scala','tools/env/lock.json','tools/formal.py')]+[Path(__file__)]
     def seal():return {p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     receipt=dict(status='running',source_sha256=seal(),jobs=[],
         assumptions=['Cold asserted initially; pin epoch independently arbitrary, including initially; all later cold/pin resets, requests and memory read data arbitrary.',
-                     'Independent unconstrained main/AON/observation clocks; ideal digital CDC sampling.'],
+                     'Independent unconstrained root/main/AON/observation clocks (safety over-approximation of the main ICG); ideal digital CDC sampling.'],
         scope='Full-size owner with production shared reset/FIFO cells, no analog metastability or physical memory proof.',
         commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip())
     def run(command,label,cap=180):
@@ -43,7 +44,7 @@ def main(output):
                 'multiclock on','depth 64','timeout 120','[engines]',engine,'[script]',
                 'read_slang --top SramOwnershipFormal '+' '.join(p.name for p in emitted),
                 'prep -top SramOwnershipFormal -flatten',"fminit -seq cold_n 0,'z",'clk2fflogic','chformal -lower',
-                'select -assert-count 13 t:$assert','select -assert-count 2 t:$cover',
+                'select -assert-count 14 t:$assert','select -assert-count 2 t:$cover',
                 'select -assert-count 1 t:$assume','[files]',*map(str,emitted),'']))
             row=run(['sby','-d',str(out/label),str(job)],label)
             status_path=out/label/'status';status=status_path.read_text().split()[0] if status_path.exists() else 'ERROR'

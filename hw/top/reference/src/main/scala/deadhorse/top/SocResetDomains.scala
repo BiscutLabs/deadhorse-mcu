@@ -1,7 +1,7 @@
 package deadhorse.top
 
 import chisel3._
-import deadhorse.lib.{ResetRelease,CdcSync,CdcEpoch}
+import deadhorse.lib.{ResetRelease,ResetDistribution,CdcSync,CdcEpoch}
 
 /** Cold-owned acknowledgement of synchronous warm-entry initialization.
   * Rearm on the exact release edge, and discard the old synchronized low
@@ -30,6 +30,8 @@ class SocWarmEntry extends RawModule {
 class SocResetReleases extends Bundle {
   val coldMain=Bool();val coldAon=Bool();val coldSource=Bool();val coldScan=Bool()
   val warmMain=Bool();val warmAon=Bool()
+  val coldMainHandoff=Bool();val warmMainHandoff=Bool()
+  val consumerAon=Bool()
   val warmAonPending=Bool()
   val warmInitialize=Bool()
   val pinMain=Bool();val pinAon=Bool();val pinMainOpen=Bool();val pinAonOpen=Bool()
@@ -69,7 +71,22 @@ class SocResetDomains extends RawModule {
   released.warmInitialize:=initializeValue(entry.initialize,pinEntry.out.asBool)
   val aon=warm(aonClock,released.coldAon && aonQualified && entry.ready)
   released.warmAon:=aon.released;released.warmAonPending:=aon.releasePending.get
+  released.consumerAon:=ResetDistribution(aonClock,released.warmAon,"aonConsumerRelease")
   // The AON release remembers even a complete warm pulse while AON is stopped.
   // Main cannot reuse a stale qualification before AON processes that entry.
-  released.warmMain:=warm(mainClock,released.warmAon && mainQualified).released
+  // Root warmAon/Pending remain paired for reset-history bookkeeping. Actual
+  // main consumers must wait for AON's additional distribution edges.
+  released.warmMain:=warm(mainClock,released.consumerAon && mainQualified).released
+
+  // The gate controller uses the original rising-edge root. Move only the
+  // distribution reset release between consecutive rising consumer edges.
+  def mainHandoff(parent: Bool): Bool =
+    withClockAndReset((!mainClock.asBool).asClock, (!parent).asAsyncReset) {
+      val releasedOnFall = RegInit(false.B)
+      releasedOnFall := true.B
+      dontTouch(releasedOnFall)
+      releasedOnFall
+    }
+  released.coldMainHandoff := mainHandoff(released.coldMain)
+  released.warmMainHandoff := mainHandoff(released.warmMain)
 }

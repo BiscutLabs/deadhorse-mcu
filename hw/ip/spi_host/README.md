@@ -33,7 +33,11 @@ Sleep admission is explicit; active transfers always finish and queued TX
 retains clock demand. The power controller also checks outstanding bus work
 before gating. Reset clears control/queues/events/timestamp, deasserts both
 CS pins, drives SCLK/MOSI low and disables pins. Configuration can change
-idle SCLK only with no selected device. No state is retained across reset.
+idle SCLK only with no selected device. No transaction survives reset.
+T44 leaves the internal TX/RX shift payload unreset: START initializes both
+before the transfer state can consume them. Pin data, enables, queue pointers,
+counts and every register-map value retain reset. FIFO words already had no
+reset and are observable only through their reset-cleared occupancy.
 
 Formal claims, assumptions and negative controls are recorded beside the block
 and in the [task report](../../../docs/plan/tasks/reports/T16.md). The timing

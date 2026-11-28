@@ -1,5 +1,9 @@
 # Reusable UART (T15)
 
+T44 leaves the RX frame payload unreset. RX launch clears it before the
+reset-cleared busy/index state can publish a received byte. Pin controls,
+FIFO pointers/counts, event state and all register-map values retain reset.
+
 `Uart(json, fifoDepth = 8, base = 0)` is a single HF-domain 8N1 peripheral.
 `json` is the generated `uart_regs.json`, `fifoDepth` is 2..16 bytes per FIFO,
 and `base` is 256-byte aligned. Base zero is a port-local default, not a SoC

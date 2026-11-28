@@ -46,13 +46,16 @@ class SocCoreAssembly(config: String, uartJson: String, romImage: String,
     d.released
     }
   }
-  val serviceUp=sharedReleases.map(_.warmMain).getOrElse {
+  // Ordinary consumers share equal added depth on the running main clock.
+  // The root owner keeps qualification and warm-entry feedback undelayed.
+  val distributedMain=sharedReleases.map(r=>ResetDistribution(mainClock,r.warmMainHandoff,"mainConsumerRelease"))
+  val serviceUp=distributedMain.getOrElse {
     val r=Module(new ResetRelease);r.clk:=mainClock
     r.reset_n:=coldReset_n && warmReset_n && mainServiceReset_n;r.released
   }
   // PLAN05 production always boots performance ROM. There is no independent
   // performance-client reset cohort; diagnostic core reset joins warm.
-  val coreUp=sharedReleases.map(_.warmMain).getOrElse {
+  val coreUp=distributedMain.getOrElse {
     val r=Module(new ResetRelease);r.clk:=mainClock
     r.reset_n:=coldReset_n && warmReset_n && mainServiceReset_n && mainCoreReset_n;r.released
   }

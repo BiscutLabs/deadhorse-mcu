@@ -8,10 +8,17 @@
 // Production pins, analog behavioral-model inputs and passive RVFI only.
 int main(int argc,char**argv) {
  try {
-  if(argc!=4)return 2;
+  if(argc!=4 && argc!=5)return 2;
   bool sleep=std::stoul(argv[1])!=0;
   std::ofstream trace(argv[2]),cycles(argv[3]);if(!trace||!cycles)return 2;
-  VerilatedContext context;VSocOscFlight d(&context);
+  VerilatedContext context;
+  if (argc==5) {
+    const auto seed=std::stoul(argv[4]);
+    if (seed==0 || seed>0x7fffffff) return 2;
+    context.randSeed(static_cast<int>(seed));
+    std::cout<<"FLIGHT_REGISTER_SEED="<<context.randSeed()<<'\n';
+  }
+  VSocOscFlight d(&context);
   bool finished=false;unsigned boots=0;
   uint64_t ticks=0,mainCycles=0,retirements=0,sourceAge=0;
   d.oscIn=0;d.aonClockIn=0;d.aonClockSelect=0;d.porBypass=0;

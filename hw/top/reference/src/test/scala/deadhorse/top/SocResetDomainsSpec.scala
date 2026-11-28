@@ -1,5 +1,7 @@
 package deadhorse.top
 
+import deadhorse.lib.RegisterInitializationSeed.{settings => registerSeedSettings}
+
 import chisel3._
 import chisel3.simulator.ChiselSim
 import chisel3.testing.HasTestingDirectory
@@ -14,6 +16,7 @@ class SocResetHistoryBench(lateArm: Boolean=false) extends RawModule {
   val aonQualified=IO(Input(Bool()));val mainQualified=IO(Input(Bool()))
   val commit=IO(Input(Bool()))
   val aonUp=IO(Output(Bool()));val mainUp=IO(Output(Bool()))
+  val consumerAon=IO(Output(Bool()))
   val coldUp=IO(Output(Bool()));val fresh=IO(Output(Bool()));val ready=IO(Output(Bool()))
   val initialize=IO(Output(Bool()))
   val d=Module(new SocResetDomains)
@@ -25,6 +28,7 @@ class SocResetHistoryBench(lateArm: Boolean=false) extends RawModule {
   context.warmReleasePending:=(if(lateArm) false.B else d.released.warmAonPending)
   context.commit:=commit;context.commitKey:=true.B
   aonUp:=d.released.warmAon;mainUp:=d.released.warmMain;coldUp:=d.released.coldAon
+  consumerAon:=d.released.consumerAon
   fresh:=context.freshWarmReset;ready:=context.contextReady
   initialize:=d.released.warmInitialize
 }
@@ -45,7 +49,8 @@ class SocResetDomainsSpec extends AnyFunSuite with ChiselSim {
     d.aon.step();d.aonUp.expect(true.B);d.fresh.expect(false.B)
     // Pulse immediately after the FIRST release edge, then stop AON. The old
     // output-sampling recorder had not armed yet and lost this warm episode.
-    d.mainQualified.poke(true.B);d.main.step(3);d.mainUp.expect(true.B)
+    d.mainQualified.poke(true.B);d.main.step(3);d.mainUp.expect(false.B)
+    d.consumerAon.expect(false.B,"MAIN_BEFORE_AON_CONSUMERS")
     d.warm.poke(false.B);d.aonUp.expect(false.B);d.mainUp.expect(false.B)
     d.warm.poke(true.B);d.main.step(12);d.mainUp.expect(false.B)
     d.aon.step();d.fresh.expect(true.B,"WARM_RELEASE_EDGE_HISTORY_LOST")
@@ -60,7 +65,11 @@ class SocResetDomainsSpec extends AnyFunSuite with ChiselSim {
     d.aon.step();d.aonUp.expect(false.B)
     d.aon.step();d.aonUp.expect(true.B)
     d.main.step(6);d.mainUp.expect(false.B,"MAIN_QUALIFICATION_BYPASSED")
-    d.mainQualified.poke(true.B);d.main.step();d.mainUp.expect(false.B)
+    d.mainQualified.poke(true.B);d.main.step(3);d.mainUp.expect(false.B,"MAIN_BEFORE_AON_CONSUMERS")
+    d.aon.step();d.consumerAon.expect(false.B)
+    d.main.step(3);d.mainUp.expect(false.B,"MAIN_BEFORE_AON_CONSUMERS")
+    d.aon.step();d.consumerAon.expect(true.B)
+    d.main.step();d.mainUp.expect(false.B)
     d.main.step();d.mainUp.expect(true.B)
     d.cold.poke(false.B);d.mainUp.expect(false.B);d.aonUp.expect(false.B)
     d.fresh.expect(false.B);d.ready.expect(false.B)

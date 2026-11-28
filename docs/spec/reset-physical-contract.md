@@ -82,10 +82,22 @@ unclassified asynchronous controls remain failures.
 ## Distribution candidate
 
 Keep each two-flop root release. For eligible redistributed sinks, add an
-equal-depth tree in the same clock domain. Each added flop has D=1 and its
-parent's released Q as active-low asynchronous reset. Assertion propagates
-asynchronously through the chain; release advances one edge per level.
+equal-depth tree in the same clock domain. The candidate uses an ordinary
+pipeline: the first flop captures one, later flops capture their preceding Q,
+and all stages share the qualified parent's active-low asynchronous reset.
+Assertion reaches every stage without a clock; release advances one edge per
+stage. This replaces the earlier D=1/cascaded-reset candidate, which exposed
+unresolved randomized startup scheduling in the production simulation. It does
+not remove or relax the cold-start checks. Qualified-root fanout increases;
+measure it independently from leaf fanout and retain all electrical limits.
 Every added stage is class C. It cannot borrow a raw-source class-B exemption.
+For the gated main pipelines, the approved handoff trial inserts one
+falling-edge flop per cold/warm parent on ungated divided main. Its parent
+clears it asynchronously. Its output releases the existing gated rising-edge
+distribution stages. Both legs require class-C recovery and removal, including
+the first gated pulse after restart. The oscillator gate controller continues
+to use the original root. The source and load checks are specified in the
+[main handoff proposal](t44-main-reset-handoff.md).
 An initial 32–64 ordinary reset-pin loads per leaf is a design starting point,
 not evidence of timing closure; actual capacitance, slew and fanout are checked.
 
@@ -126,7 +138,8 @@ clock polarities. Ignoring a nonnegative minimum insertion delay of the first
 resumed clock edge is conservative; a negative or unknown delay requires an
 explicit earliest-edge calculation instead. Recovery to that first edge and
 removal from the last preceding edge are separate obligations.
-The physical report must publish the resulting integer N and the source of
+T37 measures this wait on the scan-inserted chip. Its physical report
+must publish the resulting integer N and the source of
 each term before generating tester constraints. A missing or non-finite term
 fails qualification. This is a protocol parameter derived from measurement,
 not an extra setup margin or a relaxation of any existing check.

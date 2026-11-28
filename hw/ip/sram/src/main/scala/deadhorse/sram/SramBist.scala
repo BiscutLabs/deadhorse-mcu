@@ -53,6 +53,11 @@ class SramDmi(json: String) extends RawModule {
   * epoch_n includes cold and external-pin reset, never ndmreset/testHold.
   * All cross-domain data uses the shared FIFO, levels the shared synchronizer. */
 class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=false,sharedPinFence: Boolean=false) extends RawModule {
+  protected def localMainOpening(clock: Clock, parent: Bool): Bool = {
+    val release=Module(new ResetRelease)
+    release.clk:=clock;release.reset_n:=parent
+    release.released
+  }
   val clk=IO(Input(Clock()));val aonClock=IO(Input(Clock()));val epoch_n=IO(Input(Bool()))
   val cold_n=IO(Input(Bool()))
   val domainReset=if(qualifiedResets) Some(IO(Input(new Bundle {val main=Bool();val aon=Bool()}))) else None
@@ -76,7 +81,15 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
     fence.aClock:=clk;fence.bClock:=aonClock;fence.aReset_n:=mainUp;fence.bReset_n:=aonUp;fence.cancel_n:=epoch_n
     (fence.aOpen,fence.bOpen)
   }
-  val(mainOpen,aonOpen)=openings;commandOpen:=mainOpen
+  // The shared fence is clocked upstream of the main ICG. Cancellation must
+  // remain visible until this consumer has received clocks to clear its state.
+  val mainOpen=if(sharedPinFence) localMainOpening(clk,mainUp && openings._1) else openings._1
+  val aonOpen=openings._2
+  commandOpen:=mainOpen
+  // Direct registered assertion source: never decode a multi-bit FSM onto a
+  // reset net. Pin cancellation still clears this source without a clock.
+  val hold=withClockAndReset(clk,(!(mainUp && mainOpen)).asAsyncReset) {RegInit(false.B)}
+  resetHold:=hold;busy:=hold
   def sync(value: Bool,clock: Clock,reset: Bool,open: Bool): Bool={
     val s=Module(new CdcSync(1,withClear=true));s.clk:=clock;s.reset_n:=reset
     s.clear.get:= !open;s.in:=value.asUInt;s.out.asBool
@@ -111,7 +124,7 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
     val remoteResult=RegInit(0.U.asTypeOf(new MarchResult))
     val finished=RegInit(false.B);val bad=RegInit(false.B);val denied=RegInit(false.B)
     val record=RegInit(0.U.asTypeOf(new MarchResult));val address=RegInit(0.U(32.W))
-    run:=mainOpen && state===running;resetHold:=mainOpen && state=/=idle;busy:=resetHold
+    run:=mainOpen && state===running
     done:=mainOpen && finished;failed:=mainOpen && bad;rejected:=mainOpen && denied;result:=record;failAddress:=address
     fifo.pop:=fifo.valid
     when(state===running && fifo.valid) {
@@ -119,7 +132,7 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
     }
     when(start) {
       when(keyed && authorized && ready && state===idle && fifo.readUp && !fifo.valid) {
-        state:=running;remoteDone:=false.B;finished:=false.B;bad:=false.B;denied:=false.B
+        state:=running;hold:=true.B;remoteDone:=false.B;finished:=false.B;bad:=false.B;denied:=false.B
         record:=0.U.asTypeOf(record);address:=0.U
       }.otherwise {denied:=true.B}
     }
@@ -130,9 +143,9 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
         Mux(remoteResult.failed,"h30000000".U+(remoteResult.address<<2),0.U))
       state:=relinquish
     }
-    when(state===relinquish && !m.busy && !remoteBusy) {state:=idle;finished:=true.B}
+    when(state===relinquish && !m.busy && !remoteBusy) {state:=idle;hold:=false.B;finished:=true.B}
     when(!mainOpen) {
-      state:=idle;remoteDone:=false.B;remoteResult:=0.U.asTypeOf(remoteResult)
+      state:=idle;hold:=false.B;remoteDone:=false.B;remoteResult:=0.U.asTypeOf(remoteResult)
       finished:=false.B;bad:=false.B;denied:=false.B;record:=0.U.asTypeOf(record);address:=0.U
     }
     assert(!main.enable || resetHold && !mainReset_n)
@@ -140,5 +153,6 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
     // reset release. Ownership itself must hold both actual service resets.
     assert(!resetHold || !mainReset_n && !aonReset_n)
     assert(!finished || state===idle)
+    assert(!mainOpen || hold === (state=/=idle))
   }
 }

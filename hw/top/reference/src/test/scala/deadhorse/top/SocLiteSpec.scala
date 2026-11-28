@@ -46,18 +46,21 @@ class SocLiteSpec extends AnyFunSuite with ChiselSim with SocDebugLintConfigurat
     write(0x40000304L,0x50455246L) // Repeated release cannot restart the core.
     assert((read(0x40000308L)&1)==1,"LITE_REPEATED_RELEASE_ERROR")
     write(mb,0x200);write(mb+4,1);reply(0x202)
-    // AON keeps its program/counter/WFI state while main's mailbox epoch resets.
-    d.mainServiceReset_n.poke(false.B);tick(5);d.mainServiceReset_n.poke(true.B);tick(50)
+    // Retained sleep stops the main clock while AON and its mailbox continue.
+    // Qualification stays asserted across sleep under the production reset contract.
+    assert((read(mb+12)&2)==0,"LITE_DRAIN_BEFORE_SLEEP")
+    d.pins.aonClock.step(5);tick(50)
+    assert((read(mb+12)&2)==0,"LITE_SPURIOUS_WAKE_REPLY")
     write(mb,0x300);write(mb+4,1);reply(0x303)
     assert(!high(d.pins.lite.gnt) && !high(d.pins.lite.rvalid),"LITE_STANDIN_BYPASS")
-    // Common AON reset cancels the hart/fabric together and leaves SRAM intact.
-    d.pins.aonServiceReset_n.poke(false.B);tick(5);d.pins.aonServiceReset_n.poke(true.B);tick(50)
+    // Whole-chip warm reset holds the lite hart and retains both SRAM regions.
+    d.warmReset_n.poke(false.B);tick(5);d.warmReset_n.poke(true.B);tick(50)
     assert(read(0x30000400L)==3,"LITE_RESET_RETENTION")
     assert(read(0x30000010L)==image(4),"LITE_PROGRAM_RETENTION")
-    assert(read(0x40000300L)==1,"LITE_SERVICE_HELD")
+    assert(read(0x40000300L)==0x9,"LITE_FRESH_WARM_AND_HELD")
     tick(1200);assert(read(0x30000400L)==3,"LITE_RESET_AUTOSTART")
   }
-  test("performance loads and releases real RV32E code; timer/mailbox IRQs and independent resets survive") {
+  test("performance loads and releases real RV32E code; timer/mailbox IRQs, retained sleep and warm reset") {
     simulateRaw(new SocI1Peripherals(SocTestFiles.description,SocProduction.config(realUsb=false)))(exercise)
   }
 }

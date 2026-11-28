@@ -55,7 +55,8 @@ formal-timeout-triage.
      ResetRelease; stop for anything requiring wider architectural change.
    - E: document static reset during scan shift/capture, and deassertion at
      least N scan cycles before the first pulse. Define the tester timing
-     precisely. Do not implement scan changes in this task.
+     precisely, including how to derive N. T37 measures N on the scan-inserted
+     chip. T44 owns the protocol and functional reset timing.
    Any reset combinational logic other than the documented assertion OR of
    glitch-free sources and static test mux is a bug to register or remove.
    Assertion A is an edge policy, not a way to exempt an unclassified release.

@@ -127,6 +127,18 @@ def inventory(module,top,functions):
             raise ValueError('Asynchronous first stage leaks or bypasses second stage')
         if reset and canonical(a['D'][0])!='1':raise ValueError('Reset release first stage is not constant one')
     usb_clock='usbClock' if top=='Usb' else 'clk';prefix='engine.' if top=='Usb' else ''
+    engine_leaf=prefix+'_engineReset_engineConsumerRelease_released'
+    app_leaf='_appUp_appConsumerRelease_released'
+    distribution=[]
+    stages=[(prefix+'engineReset_engineConsumerRelease',prefix+'_release_released',engine_leaf,usb_clock)]
+    if top=='Usb':
+        stages.append(('appUp_appConsumerRelease','_appRoot_r_released',app_leaf,'appClock'))
+    for instance,parent,out,clock in stages:
+        first=register(scalar(instance+'.release_stage_0'))
+        second=register(scalar(out))
+        pair(first,second,clock)
+        root_check(cells[first]['connections']['RN'][0],[(scalar(parent),True)])
+        distribution.append(dict(alias=instance,first=first,second=second,clock=clock))
     samplers=[];exempt={}
     for port,bank in [('dpRx','dp_q'),('dnRx','dn_q')]:
         bits=net(prefix+'sie.u_phy_rx.'+bank,3);names=[register(b) for b in reversed(bits)]
@@ -138,7 +150,7 @@ def inventory(module,top,functions):
                 canonical(last['RN'][0])!=canonical(middle['RN'][0])):
             raise ValueError('Wrong PHY third sampler stage')
         if canonical(cells[names[0]]['connections']['D'][0])!=ports[port]['bits'][0]:raise ValueError('Wrong raw pad source')
-        root_check(cells[names[0]]['connections']['RN'][0],[(scalar(prefix+'_release_released'),True)])
+        root_check(cells[names[0]]['connections']['RN'][0],[(scalar(engine_leaf),True)])
         samplers.append(dict(source=port,first=names[0],second=names[1],third=names[2],clock=usb_clock))
         exempt[names[0]+'/D']=dict(kind='sampler',sources=[port])
     if top=='Usb':
@@ -152,7 +164,7 @@ def inventory(module,top,functions):
             samplers.append(dict(source=port,first=a,second=b,clock=usb_clock));exempt[a+'/D']=dict(kind='sampler',sources=[port])
     reset_names={prefix+n:usb_clock for n in ('release_0.first','inRelease.first','outRelease.first')}
     if top=='Usb':
-        reset_names.update({'appUp_r.first':'appClock','usbUp_r.first':'usbClock','aonUp_r.first':'aonClock'})
+        reset_names.update({'appRoot_r.first':'appClock','usbUp_r.first':'usbClock','aonUp_r.first':'aonClock'})
         reset_names.update({f'{fifo}.{side}.first':clock for fifo in ('tx','rx','snapshot','events')
             for side,clock in ([('wr','appClock'),('rd','usbClock')] if fifo=='tx' else [('wr','usbClock'),('rd','appClock')])})
     if {n for n in nets if n.endswith('.first')}!=set(reset_names):raise ValueError('Incomplete reset-release alias inventory')
@@ -161,24 +173,24 @@ def inventory(module,top,functions):
         first=register(net(alias,1)[0]);targets=loads.get(canonical(cells[first]['connections']['Q'][0]),[])
         if len(targets)!=1 or not targets[0].endswith('/D'):raise ValueError('Reset first stage not isolated')
         second=targets[0][:-2];register(cells[second]['connections']['Q'][0]);pair(first,second,clock)
-        if alias in ('appUp_r.first','usbUp_r.first'):
+        if alias in ('appRoot_r.first','usbUp_r.first'):
             terms=[(ports[p]['bits'][0],True) for p in ('appReset_n','usbReset_n')]
         elif alias=='aonUp_r.first':terms=[(ports['aonReset_n']['bits'][0],True)]
         elif alias==prefix+'release_0.first':
             terms=([(scalar('_usbUp_r_released'),True),(scalar('enabledUsb'),True)] if top=='Usb' else [(ports['reset_n']['bits'][0],True)])+[(ports['vbus']['bits'][0],True)]
         elif alias in (prefix+'inRelease.first',prefix+'outRelease.first'):
-            terms=[(scalar(prefix+'_release_released'),True),(scalar('_engine_configured' if top=='Usb' else 'configured'),True),
+            terms=[(scalar(engine_leaf),True),(scalar('_engine_configured' if top=='Usb' else 'configured'),True),
                    (scalar(prefix+'_sie_bus_reset_o'),False),(scalar(prefix+'_control_sessionFlush'),False),
                    (toggle_bit(prefix+'_control_'+('inToggleReset' if alias.endswith('inRelease.first') else 'outToggleReset')),False)]
         else:
-            fifo=alias.split('.')[0];terms=[(scalar('_appUp_r_released'),True),(scalar('_usbUp_r_released'),True)]
+            fifo=alias.split('.')[0];terms=[(scalar(app_leaf),True),(scalar('_usbUp_r_released'),True)]
             if fifo!='events':terms.append((scalar('_engine_'+{'tx':'txReset','rx':'rxReset','snapshot':'sessionReset'}[fifo]),False))
         root_check(cells[first]['connections']['RN'][0],terms)
         chains.append(dict(alias=alias,first=first,second=second,clock=clock))
         for name in (first,second):exempt[name+'/RN']=dict(kind='reset-release',alias=alias)
     root_aliases={prefix+'release_0.first':prefix+'_release_released',
                   prefix+'inRelease.first':prefix+'_inRelease_released',prefix+'outRelease.first':prefix+'_outRelease_released'}
-    if top=='Usb':root_aliases.update({name+'_r.first':'_'+name+'_r_released' for name in ('appUp','usbUp','aonUp')})
+    if top=='Usb':root_aliases.update({name+'_r.first':'_'+name+'_r_released' for name in ('appRoot','usbUp','aonUp')})
     for row in chains:
         if row['alias'] in root_aliases and canonical(scalar(root_aliases[row['alias']]))!=canonical(cells[row['second']]['connections']['Q'][0]):
             raise ValueError('Declared release root differs from discovered second-stage Q')
@@ -209,16 +221,25 @@ def inventory(module,top,functions):
                     endpoints[name+'/'+pin]=dict(clock=target_clock,relation='same-clock' if source_clock==target_clock else 'asynchronous-peer')
                 else:todo.extend(b for p,bs in c['connections'].items() if c['port_directions'][p]=='output' for b in bs)
         return endpoints
-    for row in [*samplers,*chains]:row['downstream']=downstream(row['second'])
-    return dict(status='structurally-qualified',top=top,samplers=samplers,reset_chains=chains,sinks=exempt,
+    for row in [*samplers,*chains,*distribution]:row['downstream']=downstream(row['second'])
+    # These added stages are real timing endpoints. Their async pins must never be exempt.
+    if any(name+'/RN' in exempt for row in distribution for name in (row['first'],row['second'])):
+        raise ValueError('Reset distribution aliases an exempt synchronizer')
+    return dict(status='structurally-qualified',top=top,samplers=samplers,reset_chains=chains,distribution=distribution,sinks=exempt,
         recurrence='For each checked reset pair: reset low => both Q=0 asynchronously; on each local rising edge with reset high, first=1 and second=previous first. No first-stage leakage. Analog resolution excluded.')
 
 
 def negative_controls(module,top,good,functions):
     results={};sample=good['samplers'][0];chain=good['reset_chains'][0]
-    for fault in ('pad-bypass','sampler-clock','sampler-reset','reset-bypass','reset-constant','reset-clock','first-leak','wrong-alias','reset-tied-high','reset-wrong-root','joint-release-alias'):
+    for fault in ('pad-bypass','sampler-clock','sampler-reset','reset-bypass','reset-constant','reset-clock','first-leak','wrong-alias','reset-tied-high','reset-wrong-root','joint-release-alias','distribution-bypass','distribution-clock','distribution-parent'):
         bad=copy.deepcopy(module);cells=bad['cells'];a=cells[chain['first']]['connections'];b=cells[chain['second']]['connections']
-        if fault=='pad-bypass':cells[sample['second']]['connections']['D']=bad['ports'][sample['source']]['bits'][:]
+        if fault.startswith('distribution-'):
+            row=good['distribution'][0]
+            first,second=(cells[row[key]]['connections'] for key in ('first','second'))
+            if fault=='distribution-bypass':second['D']=['1']
+            elif fault=='distribution-clock':second['CLK']=bad['ports']['vbus']['bits'][:]
+            else:first['RN']=second['RN']=bad['ports']['vbus']['bits'][:]
+        elif fault=='pad-bypass':cells[sample['second']]['connections']['D']=bad['ports'][sample['source']]['bits'][:]
         elif fault=='sampler-clock':cells[sample['first']]['connections']['CLK']=bad['ports']['vbus']['bits'][:]
         elif fault=='sampler-reset':
             for name in (sample['first'],sample['second'],sample['third']):cells[name]['connections']['RN']=['1']
@@ -254,7 +275,7 @@ def split_violations(rows,qualified):
 
 def expected_checks(bound):
     rows=[]
-    for kind,group in [('sampler',bound['samplers']),('reset',bound['reset_chains'])]:
+    for kind,group in [('sampler',bound['samplers']),('reset',bound['reset_chains']),('distribution',bound['distribution'])]:
         for row in group:
             for mode in ('max_rise','max_fall','min_rise','min_fall'):
                 rows.append((kind+'/interstage',mode,row['first']+'/Q',row['second']+'/D'))

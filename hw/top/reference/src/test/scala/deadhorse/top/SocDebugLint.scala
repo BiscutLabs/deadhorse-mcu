@@ -12,7 +12,8 @@ object SocDebugLint {
   def digest(bytes: Array[Byte]): String=java.security.MessageDigest.getInstance("SHA-256")
     .digest(bytes).map(b=>f"${b & 255}%02x").mkString
   def verify(bytes: Array[Byte]): Unit=require(digest(bytes)==expected,"DEBUG_LINT_SOURCE_DRIFT")
-  def settings(directory: => Path,fault: String="none"): svsim.CommonSettingsModifications = s=> {
+  def settings(directory: => Path,fault: String="none"): svsim.CommonSettingsModifications = original=> {
+    val s=deadhorse.lib.RegisterInitializationSeed.settings(original)
     require(Set("none","message","file","rule").contains(fault))
     val dir=directory.toAbsolutePath.normalize
     require(dir.startsWith(Paths.get("build").toAbsolutePath.normalize))

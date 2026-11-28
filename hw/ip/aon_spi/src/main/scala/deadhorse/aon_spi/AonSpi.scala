@@ -32,7 +32,8 @@ class AonSpi(json: String,base: BigInt=0,formalChecks: Boolean=false) extends Ra
     val tr=RegInit(0.U(3.W));val tw=RegInit(0.U(3.W))
     val rr=RegInit(0.U(3.W));val rw=RegInit(0.U(3.W))
     val tc=RegInit(0.U(4.W));val rc=RegInit(0.U(4.W))
-    val txShift=RegInit(0.U(8.W));val rxShift=RegInit(0.U(8.W))
+    // START initializes both; active and every delayed token retain reset.
+    val txShift=Reg(UInt(8.W));val rxShift=Reg(UInt(8.W))
     val busy=active || draining
     val request=adapter.registers
     val configWrite=request.req_write && Seq("control","divider","length").map(n=>request.req_addr===offset(n)).reduce(_||_)

@@ -77,9 +77,9 @@ int main(int argc,char** argv) {
       // not a legal sleep-entry sequence. Only public clock/reset pins change.
       if(resetPending && !top->mainClock) {
         resetPending=false;forceStopEnd=tick+10000000;resetEnd=tick+37;
-        top->mainCoreReset_n=0;evaluate();resetPulses++;
+        top->warmReset_n=0;evaluate();resetPulses++;
       }
-      if(resetEnd && tick==resetEnd) {top->mainCoreReset_n=1;evaluate();resetEnd=0;}
+      if(resetEnd && tick==resetEnd) {top->warmReset_n=1;evaluate();resetEnd=0;}
       // Stop only on a low clock phase after both public demand outputs fall.
       // Wake solely from the real ungated AON demand, never from host traffic.
       if(armed && !top->mainClock && !top->clockHold && !top->i1_mainDemand) {
@@ -91,7 +91,7 @@ int main(int argc,char** argv) {
         bool rise=main&&!top->mainClock;
         top->mainClock=main;top->i1_aonClock=aon;top->i1_usbClock=usb;
         context->time(tick);evaluate();
-        if(rise && !top->mainCoreReset_n) mainEdgesDuringReset++;
+        if(rise && !top->warmReset_n) mainEdgesDuringReset++;
         if(rise && top->rvfi_valid) {
           retired++;
           if(top->rvfi_pc_rdata==0x20000000 && top->rvfi_insn==0x00128293) applicationAddi++;
@@ -118,7 +118,7 @@ int main(int argc,char** argv) {
     lastControl=line;
     // Sequence prefix makes repeated external commands explicit and idempotent.
     auto split=line.find(' ');const auto action=split==std::string::npos?line:line.substr(split+1);
-    if(action=="perf-reset-stopped") resetPending=true;
+    if(action=="warm-reset-stopped") resetPending=true;
     else if(action=="aon-stop") stopAon();
     else if(action=="aon-run") {aonStopped=false;advance(20*aonPeriod);}
     else if(action=="pin-reset") {

@@ -111,3 +111,12 @@ with normal reset asserted. Thereafter reset, commands, settings, epochReady,
 idle and pad inputs are unconstrained as applicable. No fairness, timely-feed
 or truthful-epoch assumption is added. The real memory-to-PWM epoch binding
 has separate functional composition tests and an actual bypass fault.
+## T44 reset-source qualification
+
+The reset-hold output is a dedicated cold-reset flop. Its next value equals
+the former hold-count-nonzero predicate, including trip priority, the existing
+four-edge pulse and retained cause behavior. The focused predicate proof and
+delayed-output negative control are run by
+`hw/lib/formal/reset_source.py --case watchdog` and `--case watchdog-paused`.
+Initial POR/service reset is asserted; subsequent inputs are arbitrary.
+Physical recovery/removal and pulse qualification remain separate.

@@ -160,6 +160,7 @@ def prepare(output, proofs):
     receipts = {role: value[0] for role, value in audited.items()}
     paths={p for r in receipts.values() for p in r['source_sha256']}
     paths.update({'hw/ip/usb/formal/sampling_witness.py','hw/ip/usb/formal/packet_receipt.py',
+        'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbSamplingSpec.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbWireHost.scala'})
     sources={p:digest(ROOT/p) for p in paths}

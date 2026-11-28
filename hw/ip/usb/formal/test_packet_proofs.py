@@ -4,8 +4,33 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from sie_packet_contract import distribution_binding
 from packet_partition import predicate_hash, require_lemma, selected_model, qualified_assumptions, run_helpers
 from packet_receipt import legacy_job
+
+
+class ReleaseBindingTests(unittest.TestCase):
+    def test_register_chain_and_actual_consumer(self):
+        names = {'parent': 2, 'clk': 3, 'tree.parent_n': 2, 'tree.clk': 3,
+                 'tree.release_stage_0': 4, 'tree.release_stage_1': 5,
+                 'tree.released': 5, 'consumer': 5}
+        model = {'netnames': {n: {'bits': [b]} for n, b in names.items()}, 'cells': {}}
+        for name, data, q in [('first', '1', 4), ('leaf', 4, 5)]:
+            model['cells'][name] = dict(type='$aldff',
+                parameters=dict(WIDTH='1', CLK_POLARITY='1', ALOAD_POLARITY='0'),
+                connections=dict(D=[data], Q=[q], CLK=[3], AD=['0'], ALOAD=[2]))
+        def bind(candidate):
+            return distribution_binding(candidate, 'tree', 'clk', 'parent', 'consumer')
+        self.assertEqual(bind(model)['stages'], ['first', 'leaf'])
+        for pin, bad in [('CLK', [9]), ('D', ['1']), ('ALOAD', [9]), ('AD', ['1'])]:
+            changed = copy.deepcopy(model)
+            changed['cells']['leaf']['connections'][pin] = bad
+            with self.subTest(pin=pin), self.assertRaises(ValueError):
+                bind(changed)
+        bypassed = copy.deepcopy(model)
+        bypassed['netnames']['consumer']['bits'] = [2]
+        with self.assertRaises(ValueError):
+            bind(bypassed)
 
 
 class PacketReceiptTests(unittest.TestCase):

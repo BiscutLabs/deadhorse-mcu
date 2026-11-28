@@ -6,6 +6,11 @@ Completion/error IRQ wakes lite. The [integration contract](../../../docs/spec/p
 and `aon_spi.regmap.yaml` define start validation, FIFO, framing and configuration
 rules. New transfers must fit both FIFOs; busy configuration changes error.
 
+T44 leaves TX/RX shift payload unreset. START writes both before any active
+edge or delayed receive token uses them. Reset still clears active/draining,
+all delayed tokens, FIFO pointers/counts, pin controls and register-map values;
+it cancels the transaction, including a partially received byte.
+
 `AonSpiSpec` checks serial edges/data against a byte queue in both modes and
 supported dividers, concurrent FIFO traffic, ownership/errors and injected
 faults. `SocWatcherPathSpec` and `SocDormantSpec` execute the measured RV32E

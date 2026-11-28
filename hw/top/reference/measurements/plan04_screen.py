@@ -102,21 +102,30 @@ def audit_clock_envelope(text,divider,strap,frozen,select,mode_pin=None):
     return '\n'.join(remaining)
 
 
-def main(base,reference,screen_name='screen',sram_corner=None):
+def main(base,reference,screen_name='screen',sram_corner=None,map_directory=None):
     base=(ROOT/base).resolve();base.relative_to(ROOT/'build')
     ref=(ROOT/reference).resolve();ref.relative_to(ROOT/'build')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+',screen_name):raise ValueError('Invalid screen name')
-    mapped=base/'map';out=base/screen_name;out.mkdir(exist_ok=False)
+    mapped=(ROOT/map_directory).resolve() if map_directory else base/'map'
+    mapped.relative_to(ROOT/'build')
+    out=base/screen_name;out.mkdir(exist_ok=False)
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     sta_executable=Path(shutil.which('sta'))
     sta_sha256=digest(sta_executable)
     mapping=json.loads((mapped/'result.json').read_text())
+    if 'reset_distribution' in mapping:
+        from tools.physical.reset_distribute import validate_distribution
+        validate_distribution(mapped)
     assert mapping['status']=='mapped' and digest(mapped/'canonical.json')==mapping['mapped_sha256']
     assert digest(mapped/'mapped.v')==mapping['verilog_sha256'],'Timed Verilog differs from mapped receipt'
     consumed=[mapped/p for p in ('result.json','canonical.json','mapped.v','analog-sockets.json','island-preservation.json')]
+    if 'reset_distribution' in mapping:
+        consumed += [Path(p) for p in mapping['reset_distribution']['input_sha256']]
+        consumed += [mapped/p for p in mapping['reset_distribution']['artifact_sha256']]
     consumed += [Path(__file__),ROOT/'tools/timing/check.py',ROOT/'tools/timing/usb_qualification.py',
         ref/'certificate/result.json',ref/'mapped.json',ROOT/'phys/gf180-ws-1x1/block-timing.json']
-    def seal():return {p.relative_to(ROOT).as_posix():digest(p) for p in consumed}
+    def seal():return {(p.relative_to(ROOT).as_posix() if p.is_relative_to(ROOT) else str(p)):digest(p)
+                       for p in consumed}
     mod=json.loads((mapped/'canonical.json').read_text())['modules']['DeadhorseSoc']
     cfg=json.loads((ROOT/'phys/gf180-ws-1x1/block-timing.json').read_text())
     lib=ROOT/cfg['liberty']
@@ -403,5 +412,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base',required=True);parser.add_argument('--usb-reference',required=True)
     parser.add_argument('--screen-name',default='screen')
+    parser.add_argument('--map-directory',help='Authenticated reset-distribution derivative; default BASE/map')
     parser.add_argument('--sram-corner',help='T35 paired standard-cell/SRAM corner; retain all class budgets and exception audits')
-    args=parser.parse_args();main(args.base,args.usb_reference,args.screen_name,args.sram_corner)
+    args=parser.parse_args();main(args.base,args.usb_reference,args.screen_name,args.sram_corner,args.map_directory)

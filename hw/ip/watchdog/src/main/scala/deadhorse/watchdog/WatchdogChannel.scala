@@ -15,12 +15,17 @@ class WatchdogChannel(withPause: Boolean=false) extends RawModule {
   protected def earlyViolation(v: Bool): Bool=v
   protected def retainedReset: Bool=por_n
   protected def holdLength: UInt=4.U(3.W)
+  protected def holdOutput(registered: Bool, decoded: Bool): Bool=registered
   val trip=WireDefault(false.B)
   withClockAndReset(clk,(!retainedReset).asAsyncReset) {
     val hold=RegInit(0.U(3.W));val reason=RegInit(false.B);val count=RegInit(0.U(32.W))
+    // Reset composition consumes a single flop, not a multi-bit count decode.
+    // Compute the same predicate for the next count; trip retains priority.
+    val held=RegInit(false.B);dontTouch(held)
+    held:=hold>1.U
     when(hold=/=0.U) {hold:=hold-1.U}
-    when(trip) {hold:=holdLength;reason:=true.B;when(!count.andR) {count:=count+1.U}}
-    resetHold:=hold=/=0.U;cause:=reason;crashes:=count
+    when(trip) {hold:=holdLength;held:=holdLength=/=0.U;reason:=true.B;when(!count.andR) {count:=count+1.U}}
+    resetHold:=holdOutput(held,hold=/=0.U);cause:=reason;crashes:=count
   }
   withClockAndReset(clk,(!(por_n && reset_n)).asAsyncReset) {
     val running=RegInit(false.B);val left=RegInit(0.U(32.W))

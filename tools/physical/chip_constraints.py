@@ -29,7 +29,8 @@ def main():
     assert sha(mapped / 'mapped.json') == receipt['artifact_sha256']['mapped.json']
     chip = json.loads((mapped / 'mapped.json').read_text())['modules']['chip_top']
     prior = json.loads((screen / 'result.json').read_text())
-    assert prior['mapped_sha256'] == receipt['input_sha256']['build/t43/new02/map/canonical.json']
+    core_maps=[h for n,h in receipt['input_sha256'].items() if n.endswith('/canonical.json')]
+    assert len(core_maps)==1 and prior['mapped_sha256']==core_maps[0], 'Screen belongs to another production map'
     expected = json.loads((screen / 'expected-clocks.json').read_text())
     input_hashes = {str(q.relative_to(ROOT)): sha(q) for q in
                    [Path(__file__), mapped / 'result.json', mapped / 'mapped.json',
