@@ -129,6 +129,8 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | [x] | D116 | Batch physical work and separate design regression from provenance | Two chip runs maximum. S1/Q16 and T37 scope await user decisions. See [PLAN06](tasks/PLAN06-batched-physical.md). |
 | [x] | D117 | Mode-specific strap checks | Approved. Preserve runtime GPIO1 data and event timing while qualifying the boot-sampled branch and dedicated selectors. |
 | [x] | D118 | Fast CI block mapping in Round 0 | Approved. Full-chip flow budget and batching remain as recorded in D116. |
+| [x] | D119 | Third global-placement attempt | Stopped at GPL-0307. [Third traversal](tasks/reports/PLAN06-third-traversal.md) |
+| [x] | D120 | Replay D119 to identify the failing region | Identified `p06_reset_75` at iteration 583. [Diagnostic report](tasks/reports/PLAN06-placement-replay.md) |
 
 ## Tasks
 
@@ -191,7 +193,7 @@ changes before T38 acceptance. No integration-stage exit is claimed.
 | [x] | T44 | [Reset timing and distribution](tasks/T44-reset-distribution.md) | Codex | D113/D115 | [Amended closeout](tasks/reports/T44.md#amended-closeout). Compact area accepted. Remaining non-USB class C, audit and electrical checks transfer to PLAN06. USB timing stays deferred. |
 | [x] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | Codex | D78/D114, T43 pad inventory | [Report](tasks/reports/T45.md). Both pad-selected sources passed UART boot, GPIO echo, USB descriptor, stopped-clock loss of VBUS, retained wake and warm reset. Matched SS/FF post-CTS screens found zero new failing endpoints in both AON modes. Routed margin and board electrical validation remain with physical bring-up. Scoped checks only |
 | [x] | T46 | [End-to-end GPIO and USB tests at the chip pads](tasks/T46-chip-pad-end-to-end.md) | Codex | T19/T36/T43 fixtures | [Report](tasks/reports/T46.md). Primary-clock UART recovery, GPIO echo and USB descriptor passed through the package pads after boot and restart. Independent replay and both fault controls passed. |
-| [!] | PLAN06 | [Batched physical qualification](tasks/PLAN06-batched-physical.md) | Codex | D115–D119, production mapping after T45 | [Round 0](tasks/reports/PLAN06-round0.md) passed fast design CI with 12 named deferrals. [Round 1](tasks/reports/PLAN06-round1.md) verified GPIO containment and exact production emission. [Round 2](tasks/reports/PLAN06-round2.md) stopped at GPL-0305 during placement. [Round 4](tasks/reports/PLAN06-round4.md) cleared that failure and verified preliminary reset placement. Routability-driven placement stopped at GPL-0307. The [D119 third traversal](tasks/reports/PLAN06-third-traversal.md) also stopped at GPL-0307. All three runs used. [Reduced region 75 experiments](tasks/reports/PLAN06-region75.md) did not reproduce the chip divergence. CTS, routing, signoff and routed package tests remain open. |
+| [!] | PLAN06 | [Batched physical qualification](tasks/PLAN06-batched-physical.md) | Codex | D115–D120, production mapping after T45 | [Round 0](tasks/reports/PLAN06-round0.md) passed fast design CI with 12 named deferrals. [Round 1](tasks/reports/PLAN06-round1.md) verified GPIO containment and exact production emission. [Round 2](tasks/reports/PLAN06-round2.md) stopped at GPL-0305 during placement. [Round 4](tasks/reports/PLAN06-round4.md) cleared that failure and verified preliminary reset placement. The [D119 third traversal](tasks/reports/PLAN06-third-traversal.md) stopped at GPL-0307. [Reduced region 75 experiments](tasks/reports/PLAN06-region75.md) did not reproduce the chip divergence. The [D120 diagnostic replay](tasks/reports/PLAN06-placement-replay.md) identified region 75 at iteration 583. CTS, routing, signoff and routed package tests remain open. |
 | [-] | S2 | Interconnect study | n/a | n/a | Withdrawn by D43 |
 | [x] | S3 | [Memory](tasks/S-spikes.md#s3-memory) | Codex | T02, T07, T08 | [Report](tasks/reports/S3.md): representative allocations/model checks and independent review pass; fast 29/29 with inherited T14 deferrals, full not run |
 | [ ] | S4 | [Latency/test](tasks/S-spikes.md#s4-latency-and-test-access) | unassigned | S1, T08, T09 | |
@@ -306,6 +308,8 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-11-28: D120 diagnostic completed. Replay matched the D119 trajectory and identified `p06_reset_75` at iteration 583. PLAN06 remains blocked at global placement. [Report](tasks/reports/PLAN06-placement-replay.md).
 
 - 2026-11-28: PLAN06 region 75 reached its placement target in both windows under both boundary treatments. Two fixtures completed and two later stopped at GPL-0305 in the cropped context. Chip GPL-0307 remains unattributed. No additional chip traversal.
 
