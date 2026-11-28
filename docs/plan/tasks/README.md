@@ -63,9 +63,10 @@ checkpoints; current progress and evidence live only in STATUS.
 | T41 | [Reset consolidation](T41-reset-consolidation.md) | D103; completed PLAN05/T36; T33/T34/T32 | Queued on its own branch; commit independently reviewed inventory before RTL; scoped checks/no aggregate CI; acceptance unverified |
 | T42 | [Lite boot-transfer latency](T42-lite-boot-transfer.md) | D104; PLAN05; coordinate T41 | Queued investigation; restore250ms maximum-image target; hardware proposal requires approval |
 | T43 | [wafer.space template and PDK](T43-wafer-space-physical-base.md) | D105; post-PLAN05 production; prerequisite for T38 | Separate branch; pin/migrate/compare and logical pad top only; scoped checks; pad/SRAM decisions and acceptance unverified |
-| T44 | [Reset timing and distribution](T44-reset-distribution.md) | D113; current main baseline; T38 cts02 methodology | Pauses T37; unchanged-main fast baseline, committed inventory, reviewed contract, resetless payload/distribution and physical checks; acceptance unverified |
+| T44 | [Reset timing and distribution](T44-reset-distribution.md) | D113/D115 | [Closed under amended acceptance](reports/T44.md#amended-closeout). PLAN06 owns non-USB follow-through. |
 | T45 | [Alternate 48 MHz clock input](T45-backup-clock-input.md) | D78/D114; T43 pad map; T37/T38/T44 physical handoff | North clock and static select pads, package boot/USB/GPIO and timing in both modes. [Report](reports/T45.md) |
 | T46 | [End-to-end GPIO and USB tests at the chip pads](T46-chip-pad-end-to-end.md) | T19/T36/T43 fixtures and production OSC_IN | Primary-clock suite can run now. T45 reuses it for both clock selections |
+| PLAN06 | [Batched chip qualification](PLAN06-batched-physical.md) | D115/D116 | Round 0 first, then a frozen batch, a routed run, routed-netlist tests and a conditional repair run. |
 | S2 | Interconnect study | n/a | Withdrawn by D43 |
 | S3 | [Memory](S-spikes.md#s3-memory) | T02, T07, T08 | Modeling can precede S1 |
 | S4 | [Latency/test](S-spikes.md#s4-latency-and-test-access) | S1, T08, T09 | Architecture approved; coverage unmeasured |
@@ -84,9 +85,9 @@ Missing tools cannot be skipped to claim success.
 
 ## Remaining implementation order
 
-D113 places T44 reset timing/distribution ahead of further T37 work. Use a new
-branch from current main, excluding the inserted-scan candidate and rejected
-delay-cell experiment. T37 remains paused until T44 acceptance.
+[PLAN06](PLAN06-batched-physical.md) works from the production chip after T45.
+D115 closes T44 and transfers non-USB reset timing to its physical batch.
+T37 scan scope and S1/Q16 remain user decisions under D116.
 
 D88/D89 place the finite T39 existing-regression campaign before T38 acceptance;
 broader ISA/ISS and coverage work remains deferred. Existing T32/T33

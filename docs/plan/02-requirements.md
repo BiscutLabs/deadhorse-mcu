@@ -29,6 +29,8 @@ is not the approved V-tail firmware or a validation of the selected sensor stack
 failsafe, navigation, interrupt overhead and motor linearisation. Counts are
 instructions, not cycles.
 
+The [requirement compliance table](../spec/requirement-compliance.md) records the evidence and remaining qualification for each active ID.
+
 ## CPU
 
 | ID | Requirement | Tag |
@@ -37,7 +39,7 @@ instructions, not cycles.
 | R-CPU-2 | Clocked Chisel conversion of a pinned Ibex reference, proved equivalent before F is added (T10-T13), RV32IMFC, machine CSRs, vectored interrupts, wfi, debug/RVFI; full single-precision F, no D. Area-focused multicycle FPU with selective HardFloat reuse; no alternative-core selection. | D2, D19, D20 |
 | R-CPU-3 | Hardware multiply completes in at most 3 core cycles. Divide may be iterative. | E |
 | R-CPU-4 | Interrupt latency from pin to first handler instruction is bounded and at most 50 microseconds at the slow corner. | A, replaced by spike S4 |
-| R-CPU-5 | Lite core is RV32E (optionally C) with a minimal interrupt and CSR set. At least 0.2 MIPS on the divided HF clock; a few thousand instructions per second on the 32 kHz clock. | A |
+| R-CPU-5 | Lite core is RV32E (optionally C) with a minimal interrupt and CSR set. It operates only in the nominal 32 kHz AON domain. The service target is a few thousand instructions per second. | D82, D93; service rate A |
 | R-CPU-6 | JTAG debug for both cores: halt, resume, single-step, register and memory access; unlocked initial chip, explicit test mode. | D5, D41 |
 
 ## Control and I/O timing
@@ -56,7 +58,7 @@ instructions, not cycles.
 | --- | --- | --- |
 | R-PER-1 | Three UARTs, 8N1, up to 921,600 baud, with signal inversion (for SBUS-style receivers) and receive FIFOs. | E |
 | R-PER-2 | One SPI controller, at least 4 MHz SCLK, two chip selects, for the IMU. A 14-byte read must complete in under 150 microseconds. | E |
-| R-PER-3 | I2C controller for MS5611 and IST8310, 100/400 kHz targets; retained I2C loader. No airspeed sensor. | D27-D29; rates A |
+| R-PER-3 | General-purpose I2C controller for MS5611 and IST8310, with 100/400 kHz targets. D93 removes the retained I2C loader. No airspeed sensor. | D27-D29, D93; rates A |
 | R-PER-4 | Optional full-speed CDC-ACM with separate clock/reset and FIFO boundary; same-port stub. Obtain reservation evidence; cutoff before Phase 3 floorplan freeze, UART/JTAG fallback ([07-peripherals-memory-boot.md](07-peripherals-memory-boot.md)). | D11, D40 |
 | R-PER-5 | At least four general-purpose timers or capture channels, one free-running microsecond timebase. | A |
 | R-PER-6 | External SPI or I2C ADC access through general-purpose hosts and firmware, with DMA where needed. D74 retires the dedicated SPI ADC player. | E |
@@ -69,7 +71,7 @@ instructions, not cycles.
 | --- | --- | --- |
 | R-MEM-1 | 16 KiB performance SRAM baseline, word-wide interface with byte-write enables and configurable banks; increase only with supporting fit/timing evidence. | D12, D36 |
 | R-MEM-2 | Cold code executes in place from external QSPI NOR flash. | A, replaced by spike S3 |
-| R-MEM-3 | 3 KiB retained lite-core SRAM baseline, configurable banking. | D12 |
+| R-MEM-3 | 2 KiB retained lite-core SRAM, with configurable banking. | D96, T35/PLAN05 |
 | R-MEM-4 | RISCay A/B/golden recovery, CRC, compatibility and programming lock adapted to two images. No signed firmware; CRC is not authentication. | D1, D34 |
 
 ## Power
@@ -101,8 +103,8 @@ interoperability gate exists in the initial MCU (D4, D43).
 | ID | Requirement | Tag |
 | --- | --- | --- |
 | R-PHY-1 | GF180MCU, 3.3 V, 7-track cells, wafer.space 1x1 slot: 3.932 by 5.122 mm die, 12.92 mm2 core. | D105 target; verify pinned upstream slot in T43 |
-| R-PHY-2 | Fits the slot's pad ring: 40 bidirectional, 12 input-only, 2 analog pads. | D105 target; verify pinned upstream slot in T43 |
-| R-PHY-3 | The performance core and main domain close timing at the chosen `clk_main` frequency (12 or 24 MHz) at the slow corner with extracted delays. | A, replaced by spike S1 |
+| R-PHY-2 | Fits the slot's pad ring. All 40 bidirectional sites, 12 original input sites and both former analog sites are assigned, in addition to the dedicated clock and reset pads. Zero spare signal pads. | D105, D114 |
+| R-PHY-3 | The performance core and main domain close timing at 8 MHz at the slow corner with extracted delays. | D78 |
 | R-PHY-4 | Every production die can be tested for stuck faults in logic and for SRAM defects through a documented access path. | A |
 
 
@@ -112,7 +114,7 @@ interoperability gate exists in the initial MCU (D4, D43).
 | --- | --- | --- |
 | R-PER-9 | Basic SPI/UART DMA; ownership/private-memory checks, bounded bursts and IRQs | D25 |
 | R-PER-10 | Limited pin alternate functions; dedicated clock/reset/JTAG; reset-disabled GPIO outputs; exact map at G1 | D39 |
-| R-PWR-5 | External clock input, divider and glitch-free fallback selection | D35 |
+| R-PWR-5 | Dedicated external primary and backup clock inputs feed a static strap-selected mux and the main divider. Set CLK_SRC_SEL before power-up and hold it fixed while powered. | D35, D78, D114 |
 | R-PWR-6 | Selectable on-chip reset thresholds, safe default, hysteresis and qualified release; no early-warning detector | D38 |
 | R-PWR-7 | Performance watchdog resets performance domain; lite watchdog/POR/brownout reset MCU; generic peripheral reset containment and output-disable contracts, with application failsafe policy in firmware | D37, D69 |
 | R-ENV-1 | Pinned Linux container through Docker/WSL and identical CI environment | D23 |
