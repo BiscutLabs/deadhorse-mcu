@@ -46,6 +46,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('state', 'environment', 'constraints', 'output'):
         p.add_argument('--' + name, required=True)
+    p.add_argument('--corner', choices=('max_ss_125C_3v00', 'min_ff_n40C_3v60'),
+                   help='Explicit physical screen corner; otherwise retain the flow environment')
     a = p.parse_args()
     state_path, env, constraints, out = [(ROOT / getattr(a, n)).resolve()
                                        for n in ('state', 'environment', 'constraints', 'output')]
@@ -78,7 +80,11 @@ set ::env(STEP_ID) T38.ClockAudit
 set ::env(OPENLANE_SDC_IDEAL_CLOCKS) 0
 set ::env(CURRENT_ODB) {{{state['odb']}}}
 set ::env(_SDC_IN) {{{sdc}}}
+{('set ::env(DEFAULT_CORNER) ' + a.corner) if a.corner else ''}
 define_corners $::env(DEFAULT_CORNER)
+set corner_file [open {{{target}/corner.txt}} w]
+puts $corner_file $::env(DEFAULT_CORNER)
+close $corner_file
 set libraries [list]
 foreach key {{CELL_LIBS PAD_LIBS}} {{
  dict for {{pattern paths}} $::env($key) {{
@@ -120,6 +126,8 @@ puts T38_CLOCK_AUDIT_COMPLETE
         assert run.returncode == 0 and 'T38_CLOCK_AUDIT_COMPLETE' in run.stdout, run.stdout[-2000:]
         assert not any(l.startswith(('[ERROR', 'Error:')) for l in run.stdout.splitlines())
         inputs.extend(Path(q) for q in (target / 'libraries.txt').read_text().splitlines())
+        measured_corner = (target / 'corner.txt').read_text().strip()
+        assert not a.corner or measured_corner == a.corner, 'Wrong executed corner'
         with (target / 'clocks.tsv').open() as f:
             rows = list(csv.DictReader(f, delimiter='\t'))
         actual = {r['pin']: r['clock'] for r in rows}
@@ -164,7 +172,7 @@ puts T38_CLOCK_AUDIT_COMPLETE
         key = next(iter(changed))
         changed[key] += 1
         assert changed != wanted_pairs
-        results[mode] = dict(status='pass', clock_pins=len(actual), periods_ns=periods,
+        results[mode] = dict(status='pass', corner=measured_corner, clock_pins=len(actual), periods_ns=periods,
                              exception_pairs=len(pairs), seconds=time.monotonic() - start,
                              collector_controls=['missing-sink', 'wrong-clock', 'wrong-multiplier',
                                                  'wrong-divider', 'extra-case-analysis', 'missing-propagated-clock'])

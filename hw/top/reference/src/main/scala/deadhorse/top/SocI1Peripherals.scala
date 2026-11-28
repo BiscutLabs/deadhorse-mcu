@@ -93,11 +93,14 @@ class SocI1Peripherals(description: SocDescription, config: SocI1Config,
     d.pin_n:=warmReset_n
     d.aonQualified:=pins.aonServiceReset_n;d.mainQualified:=mainServiceReset_n;d.released
   }
-  val mainUp=releases.warmMain;val aonUp=releases.warmAon
-  val coldUp=releases.coldAon;val debugMainUp=releases.coldMain
+  val mainUp=ResetDistribution(mainClock,releases.warmMainHandoff,"mainConsumerRelease")
+  val aonUp=releases.consumerAon
+  val coldUp=ResetDistribution(pins.aonClock,releases.coldAon,"coldAonConsumerRelease")
+  val debugMainUp=ResetDistribution(mainClock,releases.coldMainHandoff,"coldMainConsumerRelease")
   bist.domainReset.get.main:=debugMainUp;bist.domainReset.get.aon:=coldUp
   bist.pinFence.get.main:=releases.pinMainOpen;bist.pinFence.get.aon:=releases.pinAonOpen
-  debugger.domainReset.get.main:=debugMainUp;debugger.domainReset.get.scan:=releases.coldScan
+  debugger.domainReset.get.main:=debugMainUp
+  debugger.domainReset.get.scan:=ResetDistribution(pins.inactive.jtagTck.asClock,releases.coldScan,"debugScanConsumerRelease")
   val mainRaw=coldReset_n && warmRaw
   val aonRaw=mainRaw
   // T19 incoming reset predicates intentionally retain their old sources.
@@ -339,12 +342,14 @@ class SocI1Peripherals(description: SocDescription, config: SocI1Config,
     config.bootControl.foreach {path=>
       val boot=Module(new BootControl(path,description.bootControlRegion.base,description.origin("performance")))
       constructedBoot=Some(boot)
-      boot.clk:=pins.aonClock;boot.epochReset_n:=coldUp;boot.reset_n:=aonUp
+      boot.clk:=pins.aonClock;boot.epochReset_n:=releases.coldAon;boot.reset_n:=aonUp
       boot.quiet:=liteBootQuiet
       // Pending reset-halt cannot block the release needed for debug acquisition.
       // It still inhibits application start; actual ownership blocks commands.
       boot.debugOwned:=liteOwned || (!liteBootHeld && (haltLite || litePending))
-      boot.bootMode:=bootStrap.value;boot.warmHold:= !aonUp
+      // History and first-stage indication describe the same original epoch.
+      // Delaying only warmHold would falsely record another warm reset.
+      boot.bootMode:=bootStrap.value;boot.warmHold:= !releases.warmAon
       boot.warmReleasePending:=releases.warmAonPending
       boot.bus<>f.target(3)
       liteBootHeld:=boot.held;liteBootDraining:=boot.draining;liteBootReleased:=boot.released
@@ -585,7 +590,11 @@ class SocI1Peripherals(description: SocDescription, config: SocI1Config,
   val usbTarget=gateway.target(gatewayNames.indexOf("usb"))
   if(config.realUsb) {
     val slot=Module(new SocResetSlot)
-    slot.clk:=mainClock;slot.reset_n:=usbSlotUp;slot.endpointReset_n:=usbMainRaw && usbRaw;slot.endpointReady:=usbAppUp
+    // Both incoming USB predicates are identical in this production binding.
+    // usbSlotUp already asserts with that cohort and releases locally. Feeding
+    // the raw predicate again into ordinary alive state adds an unsafe release
+    // contribution without adding cancellation behavior.
+    slot.clk:=mainClock;slot.reset_n:=usbSlotUp;slot.endpointReset_n:=usbSlotUp;slot.endpointReady:=usbAppUp
     slot.bus<>usbTarget
     val usb=Module(new Usb(config.usb,base=description.region("usb").base))
     usb.appClock:=mainClock;usb.usbClock:=pins.usbClock;usb.aonClock:=pins.aonClock

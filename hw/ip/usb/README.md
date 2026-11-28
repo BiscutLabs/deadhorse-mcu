@@ -1,5 +1,15 @@
 # USB CDC-ACM peripheral (T19)
 
+T44 candidate distribution adds two local sample-clock edges after the engine's
+existing release synchronizer. SIE, control, cadence, pre-enable sampling and
+session flags share that delayed release; raw pad disable is unchanged. Added
+release pins retain real recovery/removal checks, without a new exception.
+The application-side bank (66 asynchronous pin loads in the baseline inventory)
+also shares a two-edge local distribution stage after its original synchronizer.
+The USB wrapper, IN/OUT transport and AON roots retain their existing depths.
+The retained SIE's `rstn_i && !bus_reset` bank still needs its own fanout/timing
+audit. Fresh composition, wire and physical qualification remains required.
+
 D77 (user, 2026-11-22) approves narrowly enumerated asynchronous-boundary
 qualification for digital CI: actual first-stage sampler D pins and reset-release
 chain asynchronous reset pins require CDC/RDC isolation/behavior and positive

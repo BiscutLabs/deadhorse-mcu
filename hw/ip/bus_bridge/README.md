@@ -23,6 +23,12 @@ Production source/target endpoints are separate single-clock modules for timing
 and focused properties. Their request and response payload boundaries are
 registered. FIFO consumers have no combinational ready chain.
 
+T44 reset contract: the target response payload has no reset. Both paths that
+raise `replyPending` write the complete payload on the same edge; reset and
+transport cancellation clear that valid bit. The response FIFO samples the
+payload only on `responsePush && responseReady`. Source-visible response data
+and every control/credit register retain their existing reset values.
+
 `LocalPermit` registers the request and resets low on the existing qualified
 main reset. It grants no transaction by itself: source idle, link epoch, FIFO
 readiness and owner checks still apply. Request withdrawal is followed by a

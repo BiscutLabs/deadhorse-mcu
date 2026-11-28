@@ -463,6 +463,12 @@ def main(base,usb_ref,target_ps=62500,stability_reference=None,threshold_control
     assert sealed()==start_hashes,'Mapping inputs changed during run'
     receipt.update(input_sha256=start_hashes,usb_source_binding=source_binding['method'],
         usb_input_alias_quotient=quotient,usb_input_origins=input_origins)
+    # Downstream structural reset qualification follows aliases through these
+    # exact producer checkpoints. Seal them here, not at the consumer's first
+    # read, so a separately edited hierarchy cannot certify mapped identities.
+    receipt['checkpoint_sha256']={name:digest(out/name) for name in
+        ('hier.json','flat.json','unbuffered.json','mapped.json','analog-sockets.json',
+         'island-preservation.json','sram-instances.json') if (out/name).is_file()}
     if counter_ref:receipt['stability_reference']=counter_ref.relative_to(ROOT).as_posix()
     (out/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
     print('MAPPED production digital logic; timing and macro qualification still required',flush=True)

@@ -1,5 +1,7 @@
 package deadhorse.boot_control
 
+import deadhorse.lib.RegisterInitializationSeed.{settings => registerSeedSettings}
+
 import chisel3._
 import chisel3.simulator.ChiselSim
 import chisel3.testing.HasTestingDirectory

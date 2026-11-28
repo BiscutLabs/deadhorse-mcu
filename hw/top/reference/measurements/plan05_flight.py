@@ -25,7 +25,11 @@ def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--prepared',required=True);p.add_argument('--output',required=True)
+    p.add_argument('--register-seed',type=int,help='Seed CIRCT register initialization; retain the existing memory image')
     args=p.parse_args();prepared=ROOT/args.prepared;out=ROOT/args.output;out.mkdir(parents=True,exist_ok=False)
+    seed=args.register_seed
+    if seed is not None and not 0 < seed <= 0x7fffffff:
+        raise ValueError('Register seed is outside the Verilator seed range')
     items=json.loads((prepared/'prepared.json').read_text())
     assert set(items)=={'fixed','hard-float'},'incomplete workload inventory'
     receipt={'status':'running','commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
@@ -134,7 +138,9 @@ payload:
         # Queue time behind another Scala suite is not emission runtime.
         with (ROOT/'build/sbt/compile.lock').open('a') as lock:
             fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
-        run([sys.executable,'tools/sbt.py',f'hw/Test/runMain deadhorse.top.EmitOscFlight {emit} {active}'],out/'emit.log')
+        mode='' if seed is None else ' random-registers'
+        receipt['register_seed']=seed
+        run([sys.executable,'tools/sbt.py',f'hw/Test/runMain deadhorse.top.EmitOscFlight {emit} {active}{mode}'],out/'emit.log')
         sources=sorted(emit.glob('*.sv'))+sorted(emit.glob('*.v'))
         package=emit/'dm_pkg.sv';sources.remove(package);sources.insert(0,package)
         gate=ROOT/'hw/vendor/ibex_ref/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_clock_gating.sv'
@@ -149,6 +155,7 @@ payload:
         control=out/'debug-selector.vlt';control.write_text('`verilator_config\n'+
             f'lint_off -rule CMPCONST -file "{emit}/dm_csrs.sv" -match "Comparison is constant due to limited range*"\n')
         run(['verilator','--cc','--exe','--build','--assert','-DENABLE_INITIAL_MEM_','-DENABLE_INITIAL_REG_','-j','4',
+             *([] if seed is None else ['-DRANDOMIZE_REG_INIT']),
              '--top-module','SocOscFlight','--Mdir',out/'obj',control,*sources,gate,driver],out/'compile.log')
         measured_inputs=[*sources,gate,driver,Path(__file__),control,prepared/'prepared.json',
             ROOT/'build/plan04/flight-sleep03/result.json',ROOT/'tools/spikes/s1_core/performance.py',ROOT/'dv/core/performance.py',
@@ -161,7 +168,10 @@ payload:
             shutil.copyfile(out/name/'rom.hex',active);results={}
             for variant,sleep in [('baseline',False),('wake',True)]:
                 d=out/name/variant;d.mkdir()
-                run([out/'obj/VSocOscFlight',int(sleep),d/'rvfi.jsonl',d/'cycles.txt'],d/'simulate.log')
+                run([out/'obj/VSocOscFlight',int(sleep),d/'rvfi.jsonl',d/'cycles.txt',
+                     *([] if seed is None else [seed])],d/'simulate.log')
+                if seed is not None:
+                    assert f'FLIGHT_REGISTER_SEED={seed}' in (d/'simulate.log').read_text().splitlines()
                 rows=[json.loads(x) for x in (d/'rvfi.jsonl').read_text().splitlines()]
                 cycles=metrics.historical.timed_rows(rows,(d/'cycles.txt').read_text())
                 def checks(trace):

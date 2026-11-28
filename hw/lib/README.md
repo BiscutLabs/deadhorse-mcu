@@ -2,6 +2,24 @@
 
 Shared Chisel bundles, bus interfaces and register-block support.
 
+## T44 release distribution
+
+`ResetDistribution` follows an existing two-flop `ResetRelease`; it does not
+replace that synchronizer. Every stage asynchronously asserts from the same
+qualified parent; the first captures one and later stages capture the preceding
+stage on the local clock. The default two stages add
+two local release edges. Assertion propagates even while that clock is stopped.
+All added release arcs are class C and require real recovery/removal checks.
+There is no new timing exception or pulse-width assumption.
+
+Only enumerated ordinary consumer resets use this layer. Qualification,
+warm-entry acknowledgement and reset-history logic retain the original root
+signals. Physical copies of a stage must preserve its D/clock/reset/polarity,
+have the same depth, and be certified equal; their load groups and placement
+are checked separately. Logical pipeline latency alone is not timing closure.
+Structural estimate: two added state bits per logical instance before physical
+replication. Mapped area and physical timing remain unmeasured.
+
 ## T41 shared cancellation fence (implementation in progress)
 
 D106/D107 allow immediate DMI/bridge cancellation without resetting their data

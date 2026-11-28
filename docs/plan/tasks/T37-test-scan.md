@@ -70,6 +70,11 @@ No functional peripheral behavior changes or hidden scan exclusions.
   the open target decision without inventing a coverage floor. Check chain shift/
   capture timing with gate enable, pulse, hold and reset checks. No pre-CTS
   hold RTL padding. Reconcile area/coverage with T38 and S4.
+- On the scan-inserted chip, measure the minimum reset-release wait before
+  the first scan pulse using the [T44 tester protocol](../../spec/reset-physical-contract.md#test-reset-protocol).
+  Report the limiting endpoint, corner, clock polarity and timing terms used
+  to derive the integer wait N. Verify removal from the last preceding edge
+  and recovery to the first resumed edge before publishing tester constraints.
 
 D88/T39 follow-through: replay affected core/SoC checks in functional mode
 after test/scan integration. This supplements the required before/after scan

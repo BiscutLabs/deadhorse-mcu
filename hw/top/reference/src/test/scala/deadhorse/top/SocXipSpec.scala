@@ -31,17 +31,19 @@ class SocXipSpec extends AnyFunSuite with ChiselSim with SocDebugLintConfigurati
     SocInactiveTestInputs.drive(p.inactive,0)
     val flash=java.nio.file.Files.readAllBytes(Paths.get("build/t30/firmware/flash.bin"))
     val peer=new deadhorse.qspi_xip.FlashPeer(p.inactive.qspiCs_n,p.inactive.qspiSclk,
-      p.inactive.qspiDqOut,p.inactive.qspiDqEnable,p.inactive.qspiDqIn,d.mainServiceReset_n,
+      p.inactive.qspiDqOut,p.inactive.qspiDqEnable,p.inactive.qspiDqIn,d.warmReset_n,
       a=>if(a>=0 && a<flash.length) flash(a.toInt)&255 else 0)
+    val xip=SocTestFiles.description.region("xip")
     var retiredFlash=false
-    var mainRuns=true
+    var bootEntries=0
     def tick(n: Int=1): Unit=for(_<-0 until n) {
-      if(mainRuns) {
-        peer.observe()
-        if(d.rvfi("rvfi_valid").peek().litValue!=0 && d.rvfi("rvfi_pc_rdata").peek().litValue>=0x10000000L)
-          retiredFlash=true
-        d.mainClock.step()
+      peer.observe()
+      if(d.rvfi("rvfi_valid").peek().litValue!=0) {
+        val pc=d.rvfi("rvfi_pc_rdata").peek().litValue
+        if(pc==0x80) bootEntries+=1
+        if(pc>=xip.base && pc<xip.base+xip.size) retiredFlash=true
       }
+      d.mainClock.step()
       p.aonClock.step();p.usbClock.step()
     }
     def held(): Unit={
@@ -58,15 +60,26 @@ class SocXipSpec extends AnyFunSuite with ChiselSim with SocDebugLintConfigurati
     }
     assert(high(d.coreReady) && retiredFlash,"XIP_REAL_CORE_RETIRE")
     assert(peer.frames.nonEmpty && peer.frames.forall(_._1==0))
-    // Reset only the performance client while a flash fetch is active.
+    // A warm reset must abort an active wire transaction before another main edge.
     var wait=0
     while(p.inactive.qspiCs_n.peek().litValue==3) {tick();wait+=1;assert(wait<2000)}
-    d.mainCoreReset_n.poke(false.B);tick(4)
-    assert(!high(d.coreReady) && p.inactive.qspiCs_n.peek().litValue==2,"XIP_SHARED_FRAME_PRESERVED")
-    d.mainCoreReset_n.poke(true.B);retiredFlash=false;n=0
+    assert(p.inactive.qspiCs_n.peek().litValue==2 && bootEntries==1)
+    // Observe the start of the command before aborting it mid-opcode.
+    while(!high(p.inactive.qspiSclk)) {tick();wait+=1;assert(wait<2000)}
+    tick();assert(p.inactive.qspiCs_n.peek().litValue==2)
+    val completeBeforeReset=peer.frames.size
+    d.warmReset_n.poke(false.B)
+    assert(!high(d.coreReady) && p.inactive.qspiCs_n.peek().litValue==3 &&
+      !high(p.inactive.qspiSclk) && !high(p.inactive.qspiSclkEnable) &&
+      p.inactive.qspiCsEnable.peek().litValue==0 && p.inactive.qspiDqEnable.peek().litValue==0,
+      "XIP_WARM_PAD_ABORT")
+    tick(4);assert(peer.frames.size==completeBeforeReset,"XIP_ABORTED_FRAME_COMPLETED")
+    d.warmReset_n.poke(true.B);retiredFlash=false;n=0
     while(!retiredFlash) {tick();n+=1;assert(n<50000,"XIP_RESET_RESTART")}
+    assert(bootEntries==2 && peer.frames.size>completeBeforeReset &&
+      peer.frames.drop(completeBeforeReset).forall(_._1==0),"XIP_WARM_FRESH_FETCH")
   }
-  test("performance configures XIP, executes and loads native flash across client reset") {
+  test("performance configures XIP, executes and loads native flash across warm reset") {
     simulateRaw(new SocXipBench,firtoolOpts=gates,settings=settings)(exercise)
   }
 }

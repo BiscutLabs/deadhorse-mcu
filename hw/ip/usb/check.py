@@ -14,6 +14,7 @@ sys.path.insert(0,str(ROOT))
 
 def inputs():
     paths = [ROOT/'build.sbt', ROOT/'tools/env/lock.json', ROOT/'tools/sbt.py']
+    paths.append(ROOT/'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala')
     for name in ('hw/ip/usb','hw/vendor/usb','hw/top/stubs','hw/lib/src/main/scala','hw/regmap','tools/timing'):
         paths.extend(p for p in (ROOT/name).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
     return {p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(set(paths))}
@@ -160,6 +161,7 @@ def run(output,packet_triage=None,packet_evidence=None,acceptance_evidence=None)
         command('resume-equivalence',[py,'hw/ip/usb/formal/resume_equivalence.py',
             '--after',output/'emit/resume','--output',output/'resume-equivalence'],output/'resume-equivalence/result.json')
         command('preenable-equivalence',[py,'hw/ip/usb/formal/preenable_equivalence.py',
+            '--current-reset-contract',
             '--after',output/'emit','--regmap',output/'regmap/usb_regs.json',
             '--output',output/'preenable-equivalence'],output/'preenable-equivalence/result.json')
         # The user requires a triage-budget stop, never an unchanged timeout

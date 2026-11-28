@@ -3,11 +3,11 @@ import chisel3._
 
 /** Public MMIO and dedicated source pins supply the integration oracle. */
 class SocPinmuxSpec extends SocIoSpec {
-  test("pin mux routes all three sources, retains raw inputs/wake and survives AON reset") {
+  test("pin mux routes all three sources, retains raw inputs/wake across AON clock phases and checks warm reset") {
     simulateRaw(new SocPeripheralBusTest(SocTestFiles.description,SocProduction.config(realUsb=false))) {d=>
       val memory=d.dmaMemory.get
       memory.gnt.poke(false.B);memory.rvalid.poke(false.B);memory.err.poke(false.B);memory.rdata.poke(0.U)
-      reset(d)
+      reset(d,qualifyAonFirst=true)
       val gpio=BigInt(0x40012000L);val timer=BigInt(0x40030000L);val mux=gpio+0x200;val pwm=BigInt(0x40030000L)
       good(d,d.main,gpio,true,5);good(d,d.main,gpio+4,true,7)
       assert(d.pins.inactive.gpioEnable.peek().litValue==0,"PINMUX_RESET_DISCONNECTED")
@@ -62,13 +62,13 @@ class SocPinmuxSpec extends SocIoSpec {
         observed|=v
       }
       assert(observed==7,"PINMUX_TIMER_REACHED")
-      d.pins.aonServiceReset_n.poke(false.B);tick(d,4)
-      for(i<-0 until 3) assert(good(d,d.main,mux+4*i)==2,"PINMUX_AON_RESET_PRESERVES")
+      d.mainClock.step(4)
+      for(i<-0 until 3) assert(good(d,d.main,mux+4*i,mainEdgesOnly=true)==2,"PINMUX_SELECTION_BETWEEN_AON_EDGES")
       assert(d.pins.inactive.gpioEnable.peek().litValue==7)
-      // No main edge: service reset must disable both data and output enable.
-      d.mainServiceReset_n.poke(false.B)
+      // No main edge: warm reset must disable both data and output enable.
+      d.warmReset_n.poke(false.B)
       assert(d.pins.inactive.gpioEnable.peek().litValue==0 && d.pins.inactive.gpioOut.peek().litValue==0)
-      d.mainServiceReset_n.poke(true.B);d.pins.aonServiceReset_n.poke(true.B);tick(d,40)
+      d.warmReset_n.poke(true.B);tick(d,40)
       assert(good(d,d.main,mux)==0 && d.pins.inactive.gpioEnable.peek().litValue==0)
     }
   }

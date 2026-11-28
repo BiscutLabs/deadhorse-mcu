@@ -23,7 +23,41 @@ FLAGS = ('control.inRequest', 'control.inReady', 'control.inAck', 'control.setup
          'out.receiveError')
 
 
-def run(before, after, output, regmap):
+def full_rate_reference(module, prefix):
+    """Current reset architecture, exactly the thirteen original flag captures.
+
+    This is a reference transformation, not a change to production RTL. No
+    consumer, reset, clock or assertion is modified.
+    """
+    m=copy.deepcopy(module);used=set();changes=[]
+    pre=m['netnames'][prefix+'cadence.preEnable']['bits']
+    pre_cells=[n for n,c in m['cells'].items() if c['connections'].get('Q')==pre]
+    if len(pre)!=1 or len(pre_cells)!=1:raise ValueError('Ambiguous pre-enable register')
+    for flag in FLAGS:
+        q=m['netnames'][prefix+flag]['bits']
+        cells=[n for n,c in m['cells'].items() if c['connections'].get('Q')==q]
+        if len(q)!=1 or len(cells)!=1 or cells[0] in used:raise ValueError('Ambiguous flag '+flag)
+        name=cells[0];used.add(name);c=m['cells'][name]
+        if c['type']!='$aldff':raise ValueError('Unsupported flag capture '+flag)
+        muxes=[n for n,v in m['cells'].items() if v['connections'].get('Y')==c['connections']['D']]
+        if len(muxes)!=1:raise ValueError('Missing flag hold mux '+flag)
+        muxname=muxes[0];mux=m['cells'][muxname];p=mux['connections']
+        if mux['type']!='$mux' or set(p)!={'A','B','S','Y'} or p['A']!=q or p['S']!=pre or len(p['B'])!=1:
+            raise ValueError('Wrong flag hold polarity/feedback '+flag)
+        consumers=[(n,pin) for n,v in m['cells'].items() for pin,d in v['port_directions'].items()
+                   if d=='input' and v['connections'][pin]==p['Y']]
+        if consumers!=[(name,'D')]:raise ValueError('Shared flag hold mux output '+flag)
+        c['connections']['D']=p['B'][:];del m['cells'][muxname]
+        changes.append(dict(flag=prefix+flag,register=name,mux=muxname,value=p['B']))
+    remaining=[(n,pin) for n,c in m['cells'].items() for pin,d in c['port_directions'].items()
+               if d=='input' and set(pre)&set(c['connections'][pin])]
+    if remaining or any(set(pre)&set(p['bits']) for p in m['ports'].values()):
+        raise ValueError('Pre-enable has a non-flag consumer')
+    del m['cells'][pre_cells[0]]
+    return m,changes
+
+
+def run(before, after, output, regmap, current_reset_contract=False):
     root=Path(__file__).resolve().parents[4]
     before=before.resolve() if before else None
     after=after.resolve();output=output.resolve();regmap=regmap.resolve()
@@ -38,6 +72,10 @@ def run(before, after, output, regmap):
         method='Relational induction: all unchanged Q coupled as arbitrary common inputs; real cadence/flags retained; all other next-state, clock/reset functions and top outputs equal each cycle',
         initial_relation='Common initial unreset state; retained flags and cadence start at their production reset values. Root/transport resets and all other inputs subsequently arbitrary.',
         limitations='Digital transition equivalence, not metastability or analog timing')
+    if current_reset_contract:
+        if before is not None:raise ValueError('Current reference is derived, not caller supplied')
+        receipt.update(baseline='Fresh current reset architecture with full-rate flag captures',
+            reference_contract='T44: bypass only the thirteen exact preEnable hold muxes, preserve every consumer/reset/clock. This proves D58 sampling refinement within the current architecture, not historical startup latency equivalence.')
     def save():
         (output/'result.json').write_text(json.dumps(receipt, indent=2)+'\n')
     def yosys(name, commands, negative=False):
@@ -85,7 +123,9 @@ def run(before, after, output, regmap):
             if expected!=actual:raise ValueError('Candidate differs from fresh production emission '+role)
         after=output/'candidate'
 
-        if before is None:
+        if current_reset_contract:
+            before=after
+        elif before is None:
             reference=output/'reference-src';reference.mkdir()
             reference_paths={n:'hw/ip/usb/src/main/scala/deadhorse/usb/'+n for n in ('UsbEngine.scala','UsbBitEnable.scala')}
             reference_paths['UsbFormal.scala']='hw/ip/usb/formal/UsbFormal.scala'
@@ -108,11 +148,17 @@ def run(before, after, output, regmap):
             for label,directory in [('before',before),('after',after)]:
                 files=sorted((directory/role).glob('*.sv'))+sorted((directory/role).glob('*.v'))
                 hashes[label]={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
-                if label=='before' and hashes[label]!=BASELINE_EMISSION[role]:raise ValueError('Unauthenticated baseline '+role)
+                if label=='before' and not current_reset_contract and hashes[label]!=BASELINE_EMISSION[role]:raise ValueError('Unauthenticated baseline '+role)
                 yosys(role+'-'+label,['read_slang --top '+top+' -DSYNTHESIS '+' '.join(map(str,files)),
                     'hierarchy -check -top '+top,'proc','flatten','memory_map','opt_clean',
                     f'write_json {output}/{role}-{label}.json'])
                 modules[label]=json.loads((output/(role+'-'+label+'.json')).read_text())['modules'][top]
+                if label=='before' and current_reset_contract:
+                    modules[label],changes=full_rate_reference(modules[label],prefix)
+                    derived=output/(role+'-full-rate-reference.json')
+                    derived.write_text(json.dumps({'modules':{top:modules[label]}}))
+                    receipt.setdefault('reference_transform',{})[role]=dict(changes=changes,
+                        graph_sha256=hashlib.sha256(derived.read_bytes()).hexdigest())
                 registers[label]=regs(modules[label])
             pairs=[];remaining=set(registers['after']);found_flags=set()
             for name,(cell,aliases) in registers['before'].items():
@@ -215,5 +261,6 @@ def run(before, after, output, regmap):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--before',type=Path)
+    p.add_argument('--current-reset-contract',action='store_true',help='T44: full-rate flag reference within the freshly emitted reset architecture; historical mode unchanged')
     for name in ('after','output','regmap'):p.add_argument('--'+name,type=Path,required=True)
-    a=p.parse_args();run(a.before,a.after,a.output,a.regmap)
+    a=p.parse_args();run(a.before,a.after,a.output,a.regmap,a.current_reset_contract)

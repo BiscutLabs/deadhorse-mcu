@@ -1,5 +1,7 @@
 package deadhorse.usb
 
+import deadhorse.lib.RegisterInitializationSeed.{settings => registerSeedSettings}
+
 import chisel3._
 import chisel3.util._
 import chisel3.simulator.ChiselSim

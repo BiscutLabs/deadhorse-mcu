@@ -2,7 +2,7 @@ package deadhorse.usb
 
 import chisel3._
 import chisel3.util._
-import deadhorse.lib.ResetRelease
+import deadhorse.lib.{ResetRelease,ResetDistribution}
 import java.nio.file.Paths
 
 /** Only the locked SIE/PHY enters production as vendor RTL. */
@@ -45,7 +45,8 @@ class UsbEngine(vid: Int = 0, pid: Int = 0, bulkPacketBytes: Int = UsbPacketSizi
 
   val release = Module(new ResetRelease)
   release.clk := clk; release.reset_n := reset_n && vbus
-  val engineReset = release.released
+  // Keep protocol state on one release phase; raw pad disable stays immediate.
+  val engineReset = ResetDistribution(clk,release.released,"engineConsumerRelease")
   val sie = Module(new UsbSie(bulkPacketBytes))
   val control = Module(new UsbControl(vid,pid,bulkPacketBytes))
   val in = Module(new UsbInBuffer(packetBytes=bulkPacketBytes)); val out = Module(new UsbOutBuffer(packetBytes=bulkPacketBytes))

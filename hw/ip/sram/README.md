@@ -86,6 +86,16 @@ Contract accepted by independent review before RTL:
    each domain's release. BIST does not bypass the oscillator stability policy.
 
 The custom device occupies unused DMI words 0x70–0x7f, not the system MMIO map.
+
+T44 release distribution: when the production pin-cancellation fence is shared,
+its main output is qualified by a local `ResetRelease` on the BIST clock,
+downstream of the main clock gate. Cancellation asserts immediately; reopening
+requires two actual BIST clock edges so queued commands and test state consume
+the clear before admission resumes. The destructive-test reset hold is a
+dedicated flip-flop, set on the accepted start edge and cleared on the existing
+relinquish edge or asynchronously by cold/pin cancellation. It is not a
+combinational decode of the ownership FSM. These local release pins retain real
+recovery/removal checks; this adds no reset timing exception.
 The RISC-V 0.13.2 [DMI contract](https://github.com/riscv/riscv-debug-spec/blob/d5029366d59e8563c08b6b9435f82573b603e48e/debug_module.tex)
 allows additional custom debug devices in the DMI space. Ordinary DM addresses
 remain forwarded unchanged; this is not a claim that 0.13.2 defines these CSRs.

@@ -19,6 +19,7 @@ class SocNestedDrain extends RawModule {
     quiescent:=acknowledgement(RegNext(!request && !activity,false.B))
     // A new external offer can rise before the registered quiet bit clears.
     // It must clear at the edge that can create a child grant or dispatch.
-    assert(!quiescent || !activity)
+    assert(!quiescent || !activity,
+      cf"NESTED_DRAIN req=$request grant=$grant response=$response waiting=$waiting isolated=$isolated targetRequest=$targetRequest targetResponse=$targetResponse reset_n=$reset_n")
   }
 }

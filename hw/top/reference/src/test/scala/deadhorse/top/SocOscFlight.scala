@@ -13,9 +13,10 @@ class SocOscFlight(rom: String) extends SocAnalogModelTest(
 }
 
 object EmitOscFlight extends App {
-  require(args.length==2)
+  require(args.length==2 || (args.length==3 && args(2)=="random-registers"))
+  val initialization = if (args.length==2) "--disable-all-randomization" else "--disable-mem-randomization"
   ChiselStage.emitSystemVerilogFile(new SocOscFlight(args(1)),
-    Array("--target-dir",args(0)),Array("--disable-all-randomization","--strip-debug-info",
+    Array("--target-dir",args(0)),Array(initialization,"--strip-debug-info",
       "--preserve-values=named","--verification-flavor=immediate","--lower-to-core",
       "--ckg-name=prim_generic_clock_gating","--ckg-input=clk_i","--ckg-output=clk_o",
       "--ckg-enable=en_i","--ckg-test-enable=test_en_i"))

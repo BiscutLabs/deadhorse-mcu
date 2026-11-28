@@ -68,7 +68,8 @@ def wrapper_archive(binding_path,binding,archive):
 def sie_source_inventory():
     paths=list((ROOT/'hw/ip/usb/src/main').rglob('*.scala'))
     paths += [ROOT/p for p in ('hw/ip/usb/formal/UsbSiePacketContract.scala',
-        'hw/lib/src/main/scala/deadhorse/lib/Cdc.scala','hw/ip/usb/formal/sie_packet_contract.py',
+        'hw/lib/src/main/scala/deadhorse/lib/Cdc.scala','hw/lib/src/main/scala/deadhorse/lib/ResetDistribution.scala',
+        'hw/ip/usb/formal/sie_packet_contract.py',
         'hw/ip/usb/formal/packet_partition.py','hw/ip/usb/formal/packet_decompose.py','tools/formal.py','build.sbt')]
     paths += [p for p in (ROOT/'hw/vendor/usb').rglob('*') if p.is_file() and '__pycache__' not in p.parts]
     return {p.relative_to(ROOT).as_posix() for p in paths}
@@ -91,6 +92,7 @@ def sie_evidence(proof_path,binding_path,archive_path):
         raise ValueError('Stale wrapper binder')
     if set(proof['source_sha256'])!=sie_source_inventory():raise ValueError('Incomplete SIE proof source inventory')
     required=set(proof['source_sha256'])|{'build/t19/regmap/usb_regs.json',
+        'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbSieCompositionSpec.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbWireHost.scala'}
     if set(binding['current_source_sha256'])!=required:raise ValueError('Incomplete wrapper source inventory')
@@ -126,6 +128,7 @@ def sie_evidence(proof_path,binding_path,archive_path):
 
 def simulation_sources():
     paths=[ROOT/p for p in ('build.sbt','tools/sbt.py','tools/env/lock.json','build/t19/regmap/usb_regs.json')]
+    paths.append(ROOT/'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala')
     for folder in ('project','hw/ip/usb/src','hw/lib/src/main','hw/top/stubs','hw/vendor/usb','build/vendor/usb/rtl'):
         paths.extend(p for p in (ROOT/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
     return {p.relative_to(ROOT).as_posix():digest(p) for p in sorted(set(paths))}
@@ -259,6 +262,7 @@ def sampling_evidence(manifest_path,top,sources):
     sampling_markers(simulation,log.read_text())
     if 'USB_SAMPLING_ROOT_RESET after_traffic=1 release=1' not in log.read_text():raise ValueError('Missing reset witness')
     roles={};emission=None;witness_sources={'hw/ip/usb/formal/sampling_witness.py','hw/ip/usb/formal/packet_receipt.py',
+        'hw/lib/src/test/scala/deadhorse/lib/RegisterInitializationSeed.scala',
         'hw/ip/usb/src/test/scala/deadhorse/usb/UsbSamplingSpec.scala','hw/ip/usb/src/test/scala/deadhorse/usb/UsbWireHost.scala'}
     for name in witness['proofs']:
         path=local(name,True);proof=json.loads(path.read_text());role=proof.get('role')
@@ -331,11 +335,13 @@ def collect(manifest_path,output):
         result['flow_sha256']={p.relative_to(ROOT).as_posix():digest(p) for p in flow}
         manifest=json.loads(manifest_path.read_text())
         required={'schema','receipts','anchors','sie_proof','sie_binding','sie_archive','full_size_simulation'}
-        if set(manifest)!=required or manifest['schema']!=1:raise ValueError('Unknown/incomplete USB evidence manifest')
+        if set(manifest) not in (required, required | {'cdc_binding'}) or manifest['schema']!=1:
+            raise ValueError('Unknown/incomplete USB evidence manifest')
         if any(not isinstance(manifest[k],list) or not manifest[k] or not all(isinstance(p,str) for p in manifest[k]) for k in ('receipts','anchors')):
             raise ValueError('Missing packet evidence')
         paths=[local(p,True) for p in manifest['receipts']];anchors=[local(p,True) for p in manifest['anchors']]
-        audit=audit_epoch(output/'packet-audit',paths,anchors)
+        cdc_binding=local(manifest['cdc_binding'],True) if 'cdc_binding' in manifest else None
+        audit=audit_epoch(output/'packet-audit',paths,anchors,cdc_binding)
         if audit.get('audit',{}).get('status')!='pass':raise ValueError('Packet artifact audit failed: '+audit.get('error','unknown error'))
         result['sie']=sie_evidence(*(local(manifest[k],True) for k in ('sie_proof','sie_binding','sie_archive')))
         result['full_size_simulation']=full_size_evidence(local(manifest['full_size_simulation'],True))
@@ -343,6 +349,7 @@ def collect(manifest_path,output):
         result['packet_audit_sha256']=digest(output/'packet-audit/result.json')
         result['inputs']={str(p):digest(p) for p in [*paths,*anchors,*(local(manifest[k],True) for k in
                        ('sie_proof','sie_binding','sie_archive','full_size_simulation'))]}
+        if cdc_binding is not None:result['inputs'][str(cdc_binding)]=digest(cdc_binding)
         check_hashes(result['flow_sha256'])
         if digest(manifest_path)!=result['manifest_sha256']:raise ValueError('Manifest changed during audit')
     except Exception as error:result.update(status='failed',error=str(error))

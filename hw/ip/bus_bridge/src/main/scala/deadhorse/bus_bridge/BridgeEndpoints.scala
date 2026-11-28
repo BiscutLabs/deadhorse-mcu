@@ -84,7 +84,8 @@ class BridgeTarget extends RawModule {
     val idle :: sending :: waiting :: responding :: Nil = Enum(4)
     val phase = RegInit(idle)
     val req = RegInit(false.B); val packet = Reg(new BusPayload)
-    val reply = RegInit(0.U(33.W)); val poison = RegInit(true.B)
+    // Every assertion of replyPending writes all reply bits on that edge.
+    val reply = Reg(UInt(33.W)); val poison = RegInit(true.B)
     val issued = RegInit(false.B)
     val demand = RegInit(true.B); val ack = RegInit(false.B)
     val acceptRequest = RegInit(false.B); val replyPending = RegInit(false.B)

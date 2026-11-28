@@ -18,7 +18,9 @@ class Usb(json: String, base: BigInt = 0x40040800L, vid: Int = 0, pid: Int = 0,
   def sync(clock: Clock, reset: Bool, signal: Bool): Bool={
     val s=Module(new CdcSync(1));s.clk:=clock;s.reset_n:=reset;s.in:=signal.asUInt;s.out.asBool
   }
-  val appUp=released(appClock,commonReset);val usbUp=released(usbClock,commonReset)
+  val appRoot=released(appClock,commonReset)
+  val appUp=ResetDistribution(appClock,appRoot,"appConsumerRelease")
+  val usbUp=released(usbClock,commonReset)
   val aonUp=released(aonClock,aonReset_n)
   val registers=Module(new UsbRegisters(json,base))
   registers.clk:=appClock;registers.reset_n:=appUp;registers.bus<>bus;registers.owner:=owner
