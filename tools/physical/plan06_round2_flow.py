@@ -113,16 +113,53 @@ def find_final(run,tag,last):
     return steps[-1]
 
 
+def verify_restart(seed, review_path, prepared, gate, inputs):
+    directory = ROOT / 'build/plan06'
+    prior_token = directory / 'round2-flow-started.json'
+    prior = load(prior_token)
+    previous_run = Path(prior['output'])
+    previous_commands = previous_run / 'commands.json'
+    placement = load(previous_commands)[-1]
+    require(prior['round'] == 2 and prior['prepared'] == sha(prepared) and prior['gate'] == sha(gate),
+            'Restart does not match the first traversal')
+    require(placement['step'] == 'place' and placement['returncode'] == 2 and
+            'GPL-0305' in (previous_run/'place/flow.log').read_text(), 'Missing original placement failure')
+    require(inputs != (directory / 'round2-input03') and not (inputs / 'runs').exists(),
+            'Restart requires a fresh run directory')
+    final_state = load(seed / 'state_out.json')
+    evidence = {
+        'prior_token_sha256': prior_token, 'prior_commands_sha256': previous_commands,
+        'prepared_sha256': prepared, 'seed_sha256': seed / 'seed.json',
+        'state_sha256': seed / 'state_out.json', 'manifest_sha256': seed / 'nonusb.json',
+        'odb_sha256': Path(final_state['odb']), 'def_sha256': Path(final_state['def']),
+    }
+    review = load(review_path)
+    require(review['status'] == 'verified_round4_restart', 'Missing independent restart review')
+    for key, path in evidence.items():
+        require(sha(path) == review[key], 'Restart evidence changed: ' + key)
+    original = directory / 'round2-input03'
+    for name, digest in load(prepared)['artifacts'].items():
+        require(sha(original/name) == digest, 'Changed original prepared artifact ' + name)
+    for view in ('nl','pnl','sdc','json_h'):
+        require(sha(Path(final_state[view])) == review['inherited_sha256'][view], 'Changed inherited view ' + view)
+    for name in [*HARNESS, 'tools/physical/plan06_round4_seed.py']:
+        require(sha(ROOT/name) == review['source_sha256'][name], 'Changed reviewed source: ' + name)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--inputs',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--gate',type=Path,required=True)
     p.add_argument('--physical-review',type=Path,help='Independent reviewed hashes only if a physical-only script changed after CI')
+    p.add_argument('--round4-seed',type=Path,help='Reviewed placement-only child of the failed Round 2 checkpoint')
+    p.add_argument('--restart-review',type=Path,help='Independent hashes of the seeded database and restart harness')
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument('--freeze-gate',type=Path,metavar='FAST_RESULT')
     group.add_argument('--execute',action='store_true')
     a=p.parse_args()
+    require(bool(a.round4_seed)==bool(a.restart_review) and (not a.round4_seed or a.execute),
+            'Supply both Round 4 restart arguments in execution mode')
     inputs=a.inputs.resolve();output=a.output.resolve()
     for path in (inputs,output,a.gate.resolve()):path.relative_to(ROOT/'build')
     prepared=inputs/'prepared.json'
@@ -133,13 +170,17 @@ def main():
     proof=load(a.gate); prep=load(prepared)
     require(proof['status']=='fast_design_passed_same_production' and proof['prepared_sha256']==sha(prepared),'Unmatched fast receipt')
     require(a.physical_review and sha(a.physical_review)==proof['independent_review_sha256'],'Unmatched independent review')
-    require({n:sha(ROOT/n) for n in HARNESS}==proof['harness'],'Runner or hook changed after review/freeze')
+    if a.round4_seed:
+        verify_restart(a.round4_seed,a.restart_review,prepared,a.gate,inputs)
+    else:
+        require({n:sha(ROOT/n) for n in HARNESS}==proof['harness'],'Runner or hook changed after review/freeze')
     for f,h in prep['artifacts'].items():
         require(sha(inputs/f)==h,'Changed prepared artifact '+f)
     for exe in ('openroad','librelane','yosys'):
         require(shutil.which(exe),'Missing native executable '+exe)
     # Exclusive run token: changing output directory does not authorize a second pass.
-    token=ROOT/'build/plan06/round2-flow-started.json'
+    round_number=4 if a.round4_seed else 2
+    token=ROOT/'build/plan06'/f'round{round_number}-flow-started.json'
     output.mkdir(parents=True,exist_ok=False)
     history=[]
     flow=ROOT/'tools/physical/chip.py'; py=sys.executable
@@ -160,8 +201,14 @@ def main():
     def check_group(tag,state,placed):
         cmd=['openroad','-python','-exit',ROOT/'tools/physical/plan06_round2_regions.py',
              'verify' if placed else 'attach','--state',state,'--inputs',inputs,'--output',output/tag]
-        if placed:cmd+=['--manifest',output/'groups/nonusb.json']
+        if placed:cmd+=['--manifest',(a.round4_seed or output/'groups')/'nonusb.json']
         run(tag,cmd)
+        if placed and a.round4_seed:
+            verify=['openroad','-python','-exit',ROOT/'tools/physical/plan06_round4_seed.py',
+                'verify','--state',state,'--seed',a.round4_seed/'seed.json','--output',output/(tag+'-seed')]
+            if tag=='placed-audit':
+                verify.append('--before-legalization')
+            run(tag+'-seed',verify)
         return output/tag/'state_out.json'
     def mode_stage(key,state,tag):
         config=load(cfg)
@@ -246,36 +293,44 @@ def main():
     # Authentication only: Yosys reads emitted views, it does not synthesize.
     # Reject any accidental difference between the Verilog used by floorplan and
     # the gate graph that the region/strap checks consumed.
-    check=output/'read-only.ys'
-    check.write_text(f'read_json {inputs/"mapped.json"}\ndelete chip_top\nread_verilog {inputs/"chip_top.v"}\nhierarchy -check -top chip_top\ncheck -assert\nwrite_json {output/"verilog-readback.json"}\n')
-    run('readback',['yosys','-Q','-s',check])
-    gold=load(inputs/'physical.json')['modules']['chip_top']
-    test=load(output/'verilog-readback.json')['modules']['chip_top']
-    def names(module):
-        # Net bit numbers and autogenerated escape aliases differ after parsing.
-        # Connectivity is compared as full multiset of actual driver/load pins.
-        from collections import defaultdict
-        nets=defaultdict(set)
-        def add(p,b):
-            key=('constant',b) if isinstance(b,str) else ('wire',b)
-            nets[key].add(p)
-        masters={n:c['type'] for n,c in module['cells'].items()}
-        for n,c in module['cells'].items():
-            for pin,bits in c['connections'].items():
-                for k,b in enumerate(bits):add(('cell',n,pin,k),b)
-        for n,p in module['ports'].items():
-            for k,b in enumerate(p['bits']):add(('port',n,p['direction'],k),b)
-        return masters,{(kind,v if kind=='constant' else None,frozenset(ps)) for (kind,v),ps in nets.items()}
-    require(names(test)==names(gold),'Verilog does not reproduce the consumed gate graph')
-    del test,gold
+    def authenticate_mapping():
+        check=output/'read-only.ys'
+        check.write_text(f'read_json {inputs/"mapped.json"}\ndelete chip_top\nread_verilog {inputs/"chip_top.v"}\nhierarchy -check -top chip_top\ncheck -assert\nwrite_json {output/"verilog-readback.json"}\n')
+        run('readback',['yosys','-Q','-s',check])
+        gold=load(inputs/'physical.json')['modules']['chip_top']
+        test=load(output/'verilog-readback.json')['modules']['chip_top']
+        def names(module):
+            # Net bit numbers and autogenerated escape aliases differ after parsing.
+            # Connectivity is compared as full multiset of actual driver/load pins.
+            from collections import defaultdict
+            nets=defaultdict(set)
+            def add(p,b):
+                key=('constant',b) if isinstance(b,str) else ('wire',b)
+                nets[key].add(p)
+            masters={n:c['type'] for n,c in module['cells'].items()}
+            for n,c in module['cells'].items():
+                for pin,bits in c['connections'].items():
+                    for k,b in enumerate(bits):add(('cell',n,pin,k),b)
+            for n,p in module['ports'].items():
+                for k,b in enumerate(p['bits']):add(('port',n,p['direction'],k),b)
+            return masters,{(kind,v if kind=='constant' else None,frozenset(ps)) for (kind,v),ps in nets.items()}
+        require(names(test)==names(gold),'Verilog does not reproduce the consumed gate graph')
+        del test,gold
+    if not a.round4_seed:
+        authenticate_mapping()
     with token.open('x') as f:
-        json.dump(dict(round=2,started_utc=started,prepared=sha(prepared),gate=sha(a.gate),output=str(output)),f)
+        json.dump(dict(round=round_number,started_utc=started,prepared=sha(prepared),gate=sha(a.gate),output=str(output),
+                       restart_review=sha(a.restart_review) if a.restart_review else None),f)
     try:
-        floor=stage('floor',inputs/'initial-state.json','OpenROAD.Floorplan','Odb.CheckMacroAntennaProperties')
-        run('power',['openroad','-python','-exit',ROOT/'tools/physical/chip_power.py','--state',floor,'--output',output/'power'])
-        pdn=stage('pdn',output/'power/state.json','Odb.SetPowerConnections','OpenROAD.GeneratePDN')
-        groups=check_group('groups',pdn,False)
-        gp=stage('place',groups,'Odb.RemovePDNObstructions','OpenROAD.GlobalPlacement')
+        if a.round4_seed:
+            groups=a.round4_seed.resolve()/'state_out.json'
+        else:
+            floor=stage('floor',inputs/'initial-state.json','OpenROAD.Floorplan','Odb.CheckMacroAntennaProperties')
+            run('power',['openroad','-python','-exit',ROOT/'tools/physical/chip_power.py','--state',floor,'--output',output/'power'])
+            pdn=stage('pdn',output/'power/state.json','Odb.SetPowerConnections','OpenROAD.GeneratePDN')
+            groups=check_group('groups',pdn,False)
+        first='OpenROAD.GlobalPlacementSkipIO' if a.round4_seed else 'Odb.RemovePDNObstructions'
+        gp=stage('place',groups,first,'OpenROAD.GlobalPlacement')
         check_group('placed-audit',gp,True)
         gr=stage('repair-cts-and-globalroute',gp,'Odb.WriteVerilogHeader','OpenROAD.GlobalRouting')
         mid=collect(inputs,output)
