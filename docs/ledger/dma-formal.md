@@ -134,3 +134,27 @@ not another unchanged timeout. No helper may be assumed without proof.
 
 Fault results and the complete scoped test inventory are in
 [T40](../plan/tasks/reports/T40.md). Neither aggregate CI tier ran.
+
+## PLAN06 Round 2 — finite-transfer performance-SRAM range
+
+**Unbounded, full-width, four channels.** Every memory offer in the original T23 finite-transfer model lies in `[0x20000000, 0x20004000)`. This closes original assertion 3. Circular address conservation and event counts are separate T40 claims and remain deferred.
+
+Measured using the pinned environment:
+
+```
+python tools/env/run.py run -- python3 tools/sbt.py 'set hw / Compile / unmanagedSourceDirectories += file("/work/hw/ip/dma/formal")' 'hw/runMain deadhorse.dma.EmitDmaFormal safety /work/build/plan06/dma-range01/emit'
+python tools/env/run.py run -- python3 hw/ip/dma/formal/range_induction.py --baseline build/t40/formal-final01 --emit build/plan06/dma-range01/emit --output build/plan06/dma-range04 --reuse-fault build/plan06/dma-range03
+python tools/env/run.py run -- yices-smt2 /work/build/plan06/dma-range-witness01/offer.smt2
+```
+
+The final run at `165bb778` measured 52.993 s monotonic, 20:38:04.072–20:38:59.632 UTC. Positive initial and transition queries measured 0.065 and 50.843 s. Both returned UNSAT. Fresh Chisel source emission and both Yosys IL stages matched the historical T40 `finite-3` model byte for byte. The prepared IL SHA-256 is `c773fed0e3d9bf2203bce3a9549867b441efeca7d58413a00790f3fcc529f005`. The receipt binds separately the harness, production engine, mutation, transition model and runtime sources. The earlier rung at `e94e205` ran during Round 2 global placement, 20:35:31.004–20:35:42.087 UTC. The final rung completed after placement stopped.
+
+| Triage measurement | Measured command evidence |
+| --- | --- |
+| Original four-channel range cone | T40 `formal-final01/step0-summary.json`, job `finite-3`: 903 cells, 463 sequential bits, zero memories. Shared arbitration, peripheral retirement, endpoint stride and descriptor admission remain in the cone. |
+| Prior depth growth and reachability | T23 historical BMC9/18: 1.168/5.125 s. T40 BMC36 checked through index 35 in 92.898 s. First original covers at 4/6/7/9/18 sample steps for abort/error/RX store/completion/PWM. |
+| First inductive strengthening | Base UNSAT in 0.171 s. Transition SAT in 0.570 s: an arbitrary predecessor had channel 3 circular and its last descriptor item retired into an unchecked reload. The positive finite harness wires every circular input low; its stored bits also need to be proved zero. |
+| Final inductive strengthening | The original assertion, per-active-channel address/remaining/stride envelope, selected-channel ownership, held memory-offer range, and four stored finite-mode bits form one conjunction. Initial and transition proofs use the same concrete transition relation. No helper is assumed. |
+| Reset-reachable controls | Extending just channel 0's accepted end fence by four bytes produced a real offer at `0x20004000` after reset. BTOR failed exactly property b0 at index 4 in 5.497 s. On the unchanged positive model Yices found a legal read offer at the last aligned word `0x20003ffc` at step 4. The archived bounds and the original assertion were retained. |
+
+The harness starts in reset. Subsequent reset and all bus responses, START/ABORT, endpoint demand and settings remain arbitrary. The formal clock uses the original single-edge encoding. The finite-mode input tie is the original T23/T40 harness contract. No fairness or software discipline is assumed. Both the historic prepared model and the actual BTOR `bad`-property index are validated before reusing a fault trace. The first receipt collector expected a property name in the SBY wrapper log; the name is in the BTOR model. The original fault model and its trace were preserved and validated directly, without repeating the solver.

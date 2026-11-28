@@ -239,3 +239,50 @@ Both components received independent review. Full D85 electrical switching,
 cold initialization, pulse recognition and metastability remain analog/physical
 obligations. These results do not close T33 composition debt or qualify the
 complete POR macro. No aggregate CI ran.
+
+## PLAN06 Round 2 — source-side oscillator ownership
+
+Measured on `165bb778` with the working sources hashed in the receipt.
+The first proof run overlapped global placement from 20:36:36.874 to
+20:37:21.181 UTC. Placement stopped at 20:37:47.335 UTC. The final proof
+command was:
+
+```
+python tools/env/run.py run -- python hw/ip/osc_ctrl/formal/epoch_ownership.py --output build/plan06/osc-ownership03
+```
+
+The command measured **22.502 s**, 2026-11-28 20:38:10.416–20:38:32.917 UTC,
+including **19.097 s** for Chisel emission. Initial `reset_n` low is the only
+environment assumption. Subsequent asynchronous reset, synchronous clear,
+clock progress and all interface inputs are unrestricted. The digital gate
+uses the project's functional ICG model. No production RTL was changed.
+
+| Property at the source domain | Result and measured job time | Control and reachability |
+| --- | --- | --- |
+| Shared-clear `OscStability`: on the first synchronized request edge, capture the full 16-bit count, treating zero as one. The stable output then becomes true exactly when that many additional local source edges have elapsed, unless reset, clear or loss of the request cancels the count. | **Unbounded**, Yices k-induction, base and induction PASS, **0.365 s**. Actual active/countdown state is wired into four asserted relations. An independent elapsed-edge count increases toward the captured target. Their sum uses a carry bit so overflow cannot hide an early completion. | Subtracting two per edge fails the output-to-elapsed-edge assertion, **0.365 s**. BTOR reaches qualification for targets one and nine, and an in-progress count at the largest target, **0.516 s**. |
+| Shared-clear `OscMainGate`: one source-side command outstanding, no unowned reply, successful reply only to a close, reply held across backpressure, and a close offered to an open gate with active work is rejected. From successful close completion the gated waveform is low until a later accepted open or clear. | **Unbounded**, ABC PDR, **0.365 s**. A separately clocked arbitrary observer samples the functional gate output. Covers exercise backpressure followed by retirement, hold-based refusal, and closure after opening. | Letting a local hold bypass the gate enable fails the gated-waveform assertion, **0.365 s**. Three BTOR covers, **0.415 s**. |
+
+The first changed startup induction job in `osc-ownership02` measured **0.774 s**
+and returned UNKNOWN. Its induction trace starts with ready high and active
+low, keeps the source clock still, then exposes the inconsistent state on the
+first checking edge. It is not a reachable counterexample. The final job
+checks all four state relations continuously while preserving every DUT edge
+and the original cover sampling. The earlier arithmetic and shutdown timeouts
+were not rerun. All jobs retain the 120 s cap. The startup and shutdown cover
+witnesses measured 10/12/26 and 10/12/18 global steps respectively. Negative
+controls fail the behavioral assertion itself in each case. Prepared model
+statistics measured with `yosys -p 'read_rtlil <job>/model/design_prep.il; stat -width'`
+are 100 cells/56 `$ff` bits for startup and 210 cells/28 `$ff` bits for
+shutdown, with no RAM in either prepared model.
+
+**Remaining T33 composition.** The source counter proof starts at local
+capture. Matching the captured value to its originating AON write in the same
+clear epoch remains open. The gate proof starts at local command acceptance.
+Matching each close/result across both FIFOs and their clear acknowledgements
+to the AON policy's OFF decision, and proving no registered main hold is
+stranded at that decision, remain open. The next boundary is the FIFO epoch
+and transaction association between `OscSourceControl` and `OscSequencer`.
+The historical step-0 composition tables above still apply to the last attempts
+on those broader claims. Independent review verified the bound DUT registers,
+source and witness hashes, every cover, both fault identities and the stated
+source-local scope.
