@@ -184,6 +184,7 @@ changes before T38 acceptance. No integration-stage exit is claimed.
 | [x] | T42 | [Lite boot-transfer latency](tasks/T42-lite-boot-transfer.md) | Codex | D104/D108; PLAN05; T41 | [Report](tasks/reports/T42.md): independently accepted scoped completion. Maximum measured20,051,604quanta, estimated208.870875ms/250ms with full readback/no bypass; D104 closed.18 relevant Scala cases,20 wire positives/1 ROM fault,2 load cases,2 unbounded local assertions/3 faults pass. Main67.515236ns/75; estimated headroom1.569452635mm2. Inherited composition/physical debt remains; no aggregate CI |
 | [x] | T43 | [wafer.space template and PDK](tasks/T43-wafer-space-physical-base.md) | Codex | D105/D109/D110/D111; current production; prerequisite for T38 | [Report](tasks/reports/T43.md): independent review approves scoped acceptance. Matched PDK area/timing, pad binding/boot/reset, full template baseline and actual20SRAM+LF/POR floorplan/padring/connected PDN pass. Combined analog footprint measured0.2149688024mm2; estimated headroom1.6044838321mm2. Analog electrical qualification and full T38 signoff remain open. No aggregate CI |
 | [!] | T44 | [Reset timing and distribution](tasks/T44-reset-distribution.md) | Codex | D113, T38 cts02 | [Report](tasks/reports/T44.md). Compact post-CTS logic 5.131315 mm² exceeds 5.113576 mm². Worst USB reset recovery −0.804544 ns SS. Worst main BIST removal −0.247452 ns SS and −0.409278 ns FF. 44 SS reset slew failures. Both AON selections agree. Frozen fast CI failed on USB data timing. The seeded RTL campaign passed. T37 remains paused and owns the scan tester wait measurement |
+| [ ] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | unassigned | D78, T43 pad inventory | Planning only. Two-pad feasibility and board strap contract precede RTL |
 | [-] | S2 | Interconnect study | n/a | n/a | Withdrawn by D43 |
 | [x] | S3 | [Memory](tasks/S-spikes.md#s3-memory) | Codex | T02, T07, T08 | [Report](tasks/reports/S3.md): representative allocations/model checks and independent review pass; fast 29/29 with inherited T14 deferrals, full not run |
 | [ ] | S4 | [Latency/test](tasks/S-spikes.md#s4-latency-and-test-access) | unassigned | S1, T08, T09 | |
@@ -298,6 +299,8 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-11-28: Added T45 for an independently driven high-frequency clock and hardware select pad. The primary remains the board clock on OSC_IN. Physical pad choices require review.
 
 - 2026-11-28: The user requested a T44 branch checkpoint after the compact placement run and independent measurement review. Area, class C reset timing, reset slew and fast-tier USB data timing remain open. T37 stays paused.
 - 2026-11-28: T44 reached the area stop on the compact fence. Global placement, post-repair and post-CTS logic measured 3.500966, 4.948754 and 5.131315 mm². The compact physical run produced a legal CTS database for read-only qualification.
