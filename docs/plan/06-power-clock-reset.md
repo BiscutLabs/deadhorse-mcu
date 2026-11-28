@@ -195,3 +195,24 @@ Per-domain/block contributions and input hashes are in the receipt. AON
 switching, analog macros, pads, external oscillator/radio/board power and future
 scan are excluded. This does not establish whole-system microamp power or
 qualify SRAM/analog physical retention.
+
+### PLAN06 retained-sleep current at TT, 25 °C
+
+R-PWR-3 concerns quiescent current at the chip supply. Use an assumed 3.3 V common core/I/O supply, the internal LF source with normal POR, the external oscillator stopped, USB disabled, the performance core in WFI, and the watcher idle between events. Both SRAM arrays remain powered. Report receive activity, off-chip oscillator standby, radio and regulator current separately.
+
+`tools/physical/sleep_inventory.py` reads the physical OpenDB checkpoint. It records every instance, cell master and supply-pin connection, including clock-tree and repair cells, fillers, pads, SRAMs and analog macros. For routed results it binds the Round 2 run token and preparation to the original extraction state, routed netlist, ODB and SPEFs. For each 7t5v0 master, `tools/physical/sleep_current.py` sums the TT library's minimum, equally weighted mean and maximum characterized state leakage and divides by 3.3 V. These are three cell-library estimates. The minimum and maximum do not bound the omitted currents. The SRAM term uses the PLAN05 CEN-high standby proxy. For functional pads, the TT I/O library characterizes one static state with pulls disabled and PAD low. Report this as a proxy for the pad bank; pull currents and other I/O states require separate measurements.
+
+The selected LF macro's T43 flat-capacitance run measured **0.748940 µA** at TT, 25 °C and 3.3 V with an assumed 20 fF clock load. Include this as an estimate for the LF macro pending a load-qualified current measurement. The older raw POR monitor simulations measured **6.606556 µA** at the default threshold and **6.451478 µA** at the higher threshold on their **3.6 V** plateau. Retain them as component diagnostics. The complete selected POR also contains an oscillator timebase and digital qualifier; its current at 3.3 V remains unknown. The waveforms, decks and result hashes are bound by the estimator. The T43 command for LF is `python scratch/t43_lf_mim_characterize09.py`; POR inputs and commands are in `build/t43/por-monitor02-cutoff-{low,high}`.
+
+The T45 compact post-CTS checkpoint exercises this method before routed extraction. Measured inventory and estimated current from `openroad -exit -python tools/physical/sleep_inventory.py --t45-fixture --output build/plan06/sleep-inventory02` and `python tools/physical/sleep_current.py --inventory build/plan06/sleep-inventory02 --output build/plan06/sleep-current03`:
+
+| T45 placement fixture at TT | Estimated current, µA (minimum / equal-state mean / maximum where available) |
+| --- | --- |
+| Standard cells, including physical-only cells with Liberty data | 4.286 / 4.878 / 5.872 |
+| Sixteen main and four retained SRAM macros | 1.646 |
+| Fifty-six functional pads, single characterized state | 0.035 |
+| LF macro, T43 development load | 0.749 |
+| Subtotal of these terms | 6.716 / 7.308 / 8.303 |
+| Residual to 50 µA | 43.284 / 42.692 / 41.697 |
+
+The measured fixture inventory contains 237,404 physical instances. Its residual must also cover AON clock and idle-logic switching, SRAM accesses, complete POR consumption, the difference in LF loading, actual pad states/pulls, and physical structures without leakage models. A positive residual leaves R-PWR-3 open. For the routed comparison, use `--round2 <round-output>` in the inventory command, followed by the estimator on that inventory. All prior PLAN05 results above retain their original scope.

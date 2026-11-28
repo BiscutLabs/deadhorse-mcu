@@ -20,7 +20,7 @@ def run(inputs,output):
     cfg=load(inputs/'config.json');result=[];measured={}
     snapshots=sorted(inputs.glob('runs/*/[0-9]*-*'),key=lambda p:p.stat().st_mtime)
     for stage in snapshots:
-        label=stage.name.split('-',1)[1] 
+        label=stage.name.split('-',1)[1]
         if label not in stages:continue
         row=dict(stage=str(stage),area_mm2=None,electrical={},status='checkpoint unavailable')
         result.append(row)
@@ -63,7 +63,7 @@ foreach inst [$b getInsts] {{
  set master [$inst getMaster]; set name [$master getName]
  if {{![string match gf180mcu_fd_sc_mcu7t5v0__* $name] ||
       [regexp {{__(?:filltie$|endcap$|fill_|fillcap_)}} $name]}} {{continue}}
- set logic [expr {{$logic+double([$master getWidth()])*[$master getHeight()]}}];incr cells
+ set logic [expr {{$logic+double([$master getWidth])*[$master getHeight]}}];incr cells
 }}
 puts "P06_AREA [expr {{$logic/$units/$units/1000000.0}}] $cells"
 read_current_sdc
