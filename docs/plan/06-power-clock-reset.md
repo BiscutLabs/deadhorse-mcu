@@ -74,7 +74,7 @@ sleep eligibility beyond those clock demands are firmware policy (D69).
 | Source | Purpose | Qualification still required |
 | --- | --- | --- |
 | Internal nominal 32 kHz LF RC | AON, watchdogs, sleep timers | Trim, layout, startup, corners and power under T34 |
-| OSC_IN, external 48 MHz CMOS | Direct USB; registered /6 main at 8 MHz | Board oscillator standby/startup, frequency tolerance, jitter, duty cycle and pad limits |
+| OSC_IN or EXT_CLK_IN, external 48 MHz CMOS | D114 static select; USB at the selected root and registered /6 main at 8 MHz | Board uses OSC_EN for the selected source, with the same standby/startup, tolerance, jitter, duty cycle and pad limits |
 | AON_CLK_IN fallback | Replaces RC when reset-sampled AON_CLK_SEL selects it | Valid fallback clock while reset held; no runtime source switching |
 
 Retained **assumed targets**: LF within 5 percent after trim and under 1 microamp;

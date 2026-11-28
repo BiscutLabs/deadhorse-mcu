@@ -225,7 +225,7 @@ scan insertion. Nothing in this document needs custom asynchronous tooling.
 | Cells | D15 selects `gf180mcu_fd_sc_mcu7t5v0` at nominal 3.3 V; shuttle qualification remains open | Pinned project library; T43 compares the template PDK |
 | SRAM | `gf180mcu_ocd_ip_sram` 1024x8 and 512x8; current measured LEF footprints and counts above | `hw/vendor/gf180_sram/gf180_sram.lock.json`; T43 compares new-PDK hashes before switching |
 | Slot | wafer.space 1x1 target: die 3.932 by 5.122 mm, core 12.92 mm2 | D105; verify exact pinned upstream slot in T43 |
-| Pad ring | 40 bidirectional, 12 input-only, 2 analog, dedicated clock/reset pads | D105 target; T43 verifies slot/map, T38 qualifies placement/electrics |
+| Pad ring | 40 bidirectional, 12 ordinary input-only and 2 north digital receivers, plus dedicated clock/reset pads | D105 slot and D114 alternate clock/strap. T38 qualifies placement and electrical behavior |
 
 D105 replaces D9: use only the official wafer.space project template with
 its pinned PDK and LibreLane dependencies. T43 imports the selected licensed
@@ -448,7 +448,7 @@ and analog process options against the pinned official template/PDK before signo
 | --- | --- | --- |
 | LF oscillator, 32 kHz, trimmable | RISCay schematic (7.7 Hz) | Redesign, trim DAC, layout, extraction, mismatch and noise, corner campaign |
 | POR/brownout and reset hold | RISCay schematic | Assumed 0.15 mm2 allowance; selectable thresholds with safe hardware default, hysteresis, qualified release, layout/extraction, slow ramps, mismatch and test access; no separate early-warning detector |
-| External OSC_IN and AON fallback | Dedicated OSC_IN plus AON_CLK_IN pad | Registered /6 main, reset-held AON selection and shared ICG qualification; no internal HF macro or LF crystal driver |
+| External clocks and AON fallback | Dedicated OSC_IN, north EXT_CLK_IN and CLK_SRC_SEL, AON_CLK_IN | The static D114 board strap selects the USB and /6 main source. AON retains its own reset-held selection |
 | USB pad arrangement | Standard 3.3 V bidirectional pads with external series resistors and pull-up | With the USB implementer: validate drive, slew and input thresholds against the full-speed electrical spec |
 | Pad ring, ESD, power pads | Official wafer.space template, D105/T43 | Review pad library and mapping in T43; physical qualification in T38 |
 

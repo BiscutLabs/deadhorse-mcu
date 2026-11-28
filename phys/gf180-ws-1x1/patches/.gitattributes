@@ -1,0 +1,2 @@
+# Preserve unified diff context byte-for-byte, including upstream blank lines.
+*.patch text eol=lf whitespace=-blank-at-eol

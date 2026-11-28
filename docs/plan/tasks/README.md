@@ -64,7 +64,7 @@ checkpoints; current progress and evidence live only in STATUS.
 | T42 | [Lite boot-transfer latency](T42-lite-boot-transfer.md) | D104; PLAN05; coordinate T41 | Queued investigation; restore250ms maximum-image target; hardware proposal requires approval |
 | T43 | [wafer.space template and PDK](T43-wafer-space-physical-base.md) | D105; post-PLAN05 production; prerequisite for T38 | Separate branch; pin/migrate/compare and logical pad top only; scoped checks; pad/SRAM decisions and acceptance unverified |
 | T44 | [Reset timing and distribution](T44-reset-distribution.md) | D113; current main baseline; T38 cts02 methodology | Pauses T37; unchanged-main fast baseline, committed inventory, reviewed contract, resetless payload/distribution and physical checks; acceptance unverified |
-| T45 | [Alternate 48 MHz clock input](T45-backup-clock-input.md) | D78 primary clock; T43 pad map; coordinate T37/T38/T44 | Planned. Qualify two pad sites and agree the static select contract before RTL |
+| T45 | [Alternate 48 MHz clock input](T45-backup-clock-input.md) | D78/D114; T43 pad map; T37/T38/T44 physical handoff | North clock and static select pads, package boot/USB/GPIO and timing in both modes. [Report](reports/T45.md) |
 | T46 | [End-to-end GPIO and USB tests at the chip pads](T46-chip-pad-end-to-end.md) | T19/T36/T43 fixtures and production OSC_IN | Primary-clock suite can run now. T45 reuses it for both clock selections |
 | S2 | Interconnect study | n/a | Withdrawn by D43 |
 | S3 | [Memory](S-spikes.md#s3-memory) | T02, T07, T08 | Modeling can precede S1 |

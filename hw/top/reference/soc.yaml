@@ -5,7 +5,7 @@ clocks:
   main:
     hz:
     - 8000000
-    source: osc_in_div6
+    source: selected_hf_div6
   aon:
     hz:
     - 32000
@@ -17,7 +17,7 @@ clocks:
   usb:
     hz:
     - 48000000
-    source: osc_in
+    source: selected_hf
 resets:
 - cold
 - warm
@@ -352,7 +352,7 @@ flight_io:
     regmap: hw/ip/aon_timer/aon_timer.regmap.yaml
 pin_budget:
   bidirectional: 40
-  input_only: 12
+  input_only: 14
 pins:
   osc_in:
     width: 1
@@ -360,6 +360,17 @@ pins:
     clock: usb
     safe: input
     pad_class: dedicated_clock
+  ext_clk_in:
+    width: 1
+    direction: input
+    clock: usb
+    safe: input
+  clk_src_sel:
+    width: 1
+    direction: input
+    clock: usb
+    safe: input
+    strap: static_powered
   osc_en:
     width: 1
     direction: output

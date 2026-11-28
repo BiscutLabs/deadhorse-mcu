@@ -17,9 +17,13 @@ from tools.physical.scan_manifest import sha
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--map',type=Path,default=Path('build/t37/production02/map'))
+    p.add_argument('--usb-reference',type=Path,default=Path('build/t33/pre-fast03/fast/usb/timing/usb'))
+    p.add_argument('--manifest',type=Path,default=Path('build/t37/scan-manifest02.json'))
+    p.add_argument('--insert',type=Path,default=Path('build/t37/insert05'))
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
-    base=ROOT/'build/t37/production02/map'
-    ref=ROOT/'build/t33/pre-fast03/fast/usb/timing/usb'
+    base=ROOT/a.map
+    ref=ROOT/a.usb_reference
     mapping=json.loads((base/'result.json').read_text())
     assert mapping['status']=='mapped' and sha(base/'canonical.json')==mapping['mapped_sha256']
     mod=json.loads((base/'canonical.json').read_text())['modules']['DeadhorseSoc']
@@ -60,10 +64,10 @@ def main():
         and c['connections'].get('S')==mod['netnames']['clocks.bootstrap.select']['bits']]
     assert len(selects)==1
     original_clocks=clock_manifest(mod)
-    manifest_path=ROOT/'build/t37/scan-manifest02.json';inputs.append(manifest_path)
+    manifest_path=ROOT/a.manifest;inputs.append(manifest_path)
     manifest=json.loads(manifest_path.read_text())
     assert sha(base/'canonical.json') in manifest['input_sha256'].values()
-    insertion_path=ROOT/'build/t37/insert05/result.json';inputs.append(insertion_path)
+    insertion_path=ROOT/a.insert/'result.json';inputs.append(insertion_path)
     insertion=json.loads(insertion_path.read_text())
     assert insertion['status']=='pass_unplaced_insertion'
     assert sha(base/'canonical.json') in insertion['input_sha256'].values()
@@ -97,6 +101,8 @@ def main():
             'set_max_transition 3 [current_design]','set_max_fanout 10 [current_design]',
             'set_input_transition 0.5 [get_ports {rst_n_PAD input_PAD[*] bidir_PAD[*]}]',
             'set_load 0.07291 [get_ports {bidir_PAD[*]}]',*constraints,'set_propagated_clock [all_clocks]']
+        if 'clockSourceSelect' in mod['ports']:
+            lines.insert(0, 'set_case_analysis 0 [get_ports {analog_PAD[1]}]')
         (a.output/(mode+'.sdc')).write_text('\n'.join(lines)+'\n')
     (a.output/'expected.json').write_text(json.dumps(expected,indent=2))
     (a.output/'phases.json').write_text(json.dumps(phases,indent=2))

@@ -34,12 +34,36 @@ def physical_diagnostics(log):
         scope='Raw hold/recovery/removal/pulse checks; unbuffered pre-CTS clock loads, no IO delay contract. Not physical acceptance.')
 
 
+def source_mux(mod):
+    """Bind the production source selector by its actual mapped pins and polarity."""
+    ports = mod['ports']
+    if 'extClockIn' not in ports and 'clockSourceSelect' not in ports:
+        return None
+    inputs = {pin: ports[name]['bits'] for pin, name in
+              [('I0', 'oscIn'), ('I1', 'extClockIn'), ('S', 'clockSourceSelect')]}
+    matches = [n for n, c in mod['cells'].items()
+               if re.fullmatch(r'gf180mcu_fd_sc_mcu7t5v0__mux2_[1248]', c['type'])
+               and all(c['connections'][pin] == bits for pin, bits in inputs.items())]
+    if len(matches) != 1:
+        raise ValueError('Missing or miswired high-frequency clock mux')
+    root = mod['cells'][matches[0]]['connections']['Z']
+    if any(len(bits) != 1 for bits in (*inputs.values(), root)) or len({*inputs['I0'], *inputs['I1'], *inputs['S'], *root}) != 4:
+        raise ValueError('Non-distinct clock source, strap or selected root')
+    raw = {bits[0] for bits in inputs.values()}
+    if any(raw.intersection(bits) for n, c in mod['cells'].items() if n != matches[0]
+           for bits in c['connections'].values()):
+        raise ValueError('A raw input bypasses the high-frequency clock mux')
+    return matches[0]
+
+
 def clock_manifest(mod):
     def net(name):
         bits=mod['netnames'][name]['bits']
         if len(bits)!=1:raise ValueError('Non-scalar clock anchor '+name)
         return bits[0]
-    roots={mod['ports']['oscIn']['bits'][0]:'usb',
+    mux = source_mux(mod)
+    source = mod['cells'][mux]['connections']['Z'][0] if mux else mod['ports']['oscIn']['bits'][0]
+    roots={source:'usb',
         mod['ports']['pins_inactive_jtagTck']['bits'][0]:'tck',
         net('_clocks_ungatedClock' if '_clocks_ungatedClock' in mod['netnames'] else 'clocks._divider_divided'):'main',
         net('digital.subsystem.usb.aonClock'):'aon'}
@@ -84,7 +108,7 @@ def clock_manifest(mod):
     return result
 
 
-def audit_clock_envelope(text,divider,strap,frozen,select,mode_pin=None):
+def audit_clock_envelope(text,divider,strap,frozen,select,mode_pin=None,clock_source=None):
     # OpenSTA's canonical SDC: allow precisely this one generated clock and
     # these two static operating-mode cases. Everything else is still audited
     # by the existing strict exception checker.
@@ -94,15 +118,22 @@ def audit_clock_envelope(text,divider,strap,frozen,select,mode_pin=None):
         if value.startswith('create_generated_clock '):generated.append(value)
         elif value.startswith('set_case_analysis '):cases.append(value)
         else:remaining.append(line)
-    expected=f'create_generated_clock -name main -source [get_ports {{oscIn}}] -divide_by 6 [get_pins {{{divider}}}]'
+    active = 'extClockIn' if clock_source == 'backup' else 'oscIn'
+    expected=f'create_generated_clock -name main -source [get_ports {{{active}}}] -divide_by 6 [get_pins {{{divider}}}]'
     if generated!=[expected]:raise ValueError('Unexpected generated-clock envelope: '+str(generated))
     expected_cases=({f'set_case_analysis {select} [get_pins {{{mode_pin}}}]'} if mode_pin else
         {f'set_case_analysis 1 [get_pins {{{frozen}}}]',f'set_case_analysis {select} [get_pins {{{strap}}}]'})
+    if clock_source is not None:
+        expected_cases.add(f'set_case_analysis {int(clock_source == "backup")} [get_ports {{clockSourceSelect}}]')
+        for name, port in [('usb',active),('unselected','oscIn' if clock_source == 'backup' else 'extClockIn')]:
+            pattern = rf'create_clock -name {name} -period [\d.]+ \[get_ports \{{{port}\}}\]'
+            if sum(bool(re.fullmatch(pattern, line)) for line in remaining) != 1:
+                raise ValueError('Incorrect high-frequency root for ' + name)
     if len(cases)!=len(expected_cases) or set(cases)!=expected_cases:raise ValueError('Unexpected static-clock cases')
     return '\n'.join(remaining)
 
 
-def main(base,reference,screen_name='screen',sram_corner=None,map_directory=None):
+def main(base,reference,screen_name='screen',sram_corner=None,map_directory=None,clock_source='primary'):
     base=(ROOT/base).resolve();base.relative_to(ROOT/'build')
     ref=(ROOT/reference).resolve();ref.relative_to(ROOT/'build')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+',screen_name):raise ValueError('Invalid screen name')
@@ -165,6 +196,13 @@ def main(base,reference,screen_name='screen',sram_corner=None,map_directory=None
     strap=flop_driver('clocks.bootstrap.clockStrap')
     frozen=None if consolidated else flop_driver('clocks.bootstrap.frozen')
     expected_clocks=clock_manifest(mod)
+    mux = source_mux(mod)
+    if clock_source == 'backup' and mux is None:
+        raise ValueError('Backup mode requires a mapped source mux')
+    active = 'extClockIn' if clock_source == 'backup' else 'oscIn'
+    inactive = 'oscIn' if clock_source == 'backup' else 'extClockIn'
+    hf_mode = (f'set_case_analysis {int(clock_source == "backup")} [get_ports clockSourceSelect]\n'
+               f'create_clock -name unselected -period [expr {{1000.0/48}}] [get_ports {inactive}]') if mux else ''
     (out/'expected-clocks.json').write_text(json.dumps(expected_clocks,indent=2)+'\n')
     analog=json.loads((mapped/'analog-sockets.json').read_text())
     rc=next(i['ports']['clock'] for i in analog if i['module']=='LfRcMacro')
@@ -243,12 +281,13 @@ read_verilog {mapped}/mapped.v
 link_design DeadhorseSoc
 set_units -time ns -capacitance pF
 {static_case}
-create_clock -name usb -period [expr {{1000.0/48}}] [get_ports oscIn]
-create_generated_clock -name main -source [get_ports oscIn] -divide_by 6 [get_pins {{{divider}}}]
+{hf_mode}
+create_clock -name usb -period [expr {{1000.0/48}}] [get_ports {active}]
+create_generated_clock -name main -source [get_ports {active}] -divide_by 6 [get_pins {{{divider}}}]
 create_clock -name aon -period 31250 [get_ports {rc if select==0 else 'aonClockIn'}]
 create_clock -name tck -period 10000 [get_ports pins_inactive_jtagTck]
 set inputs [get_ports -filter "direction == input" *]
-foreach n {{oscIn aonClockIn {rc} pins_inactive_jtagTck}} {{set inputs [lsearch -all -inline -not -exact $inputs [get_ports $n]]}}
+foreach n {{oscIn {'extClockIn' if mux else ''} aonClockIn {rc} pins_inactive_jtagTck}} {{set inputs [lsearch -all -inline -not -exact $inputs [get_ports $n]]}}
 set_input_transition {cfg['input_transition_ns']} $inputs
 set_load {cfg['output_load_pf']} [get_ports -filter "direction == output" *]
 {'\n'.join(constraints)}
@@ -351,7 +390,8 @@ puts PLAN04_SCREEN_COMPLETE
         run=subprocess.run(['sta','-no_init','-exit',str(tcl)],cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         (dest/'sta.log').write_text(run.stdout)
         assert run.returncode==0 and 'PLAN04_SCREEN_COMPLETE' in run.stdout and not any(l.startswith('Error') for l in run.stdout.splitlines()),run.stdout[-2000:]
-        audit=audit_exceptions(audit_clock_envelope((dest/'applied.sdc').read_text(),divider,strap,frozen,select,mode_pin),cert)
+        audit=audit_exceptions(audit_clock_envelope((dest/'applied.sdc').read_text(),divider,strap,frozen,select,mode_pin,
+            clock_source if mux else None),cert)
         with (dest/'clocks.tsv').open() as stream:clock_rows=list(csv.DictReader(stream,delimiter='\t'))
         actual_clocks={r['pin']:r['clock'] for r in clock_rows}
         assert len(actual_clocks)==len(clock_rows) and actual_clocks==expected_clocks,'STA clock assignment differs from audited mapped lineage'
@@ -405,6 +445,7 @@ puts PLAN04_SCREEN_COMPLETE
         tools_sha256={'sta':sta_sha256},
         constraint_sha256={p.relative_to(out).as_posix():digest(p) for p in out.rglob('*') if p.name in ('timing.tcl','applied.sdc')},
         mapped_sha256=digest(mapped/'canonical.json'),generated_clock_pin=divider,clock_mux_mode_pin=mode_pin,
+        high_frequency_source=clock_source,source_mux=mux,
         strap_modes='D84 frozen strap state; startup/reset transitions excluded from static modes and separately proved',
         assumptions='Nominal 48MHz/32kHz/100kHz TCK, ideal pre-CTS clocks, no wires; generated phase is not a CDC waiver'),indent=2)+'\n')
 
@@ -414,4 +455,5 @@ if __name__=='__main__':
     parser.add_argument('--screen-name',default='screen')
     parser.add_argument('--map-directory',help='Authenticated reset-distribution derivative; default BASE/map')
     parser.add_argument('--sram-corner',help='T35 paired standard-cell/SRAM corner; retain all class budgets and exception audits')
-    args=parser.parse_args();main(args.base,args.usb_reference,args.screen_name,args.sram_corner,args.map_directory)
+    parser.add_argument('--clock-source', choices=('primary','backup'), default='primary')
+    args=parser.parse_args();main(args.base,args.usb_reference,args.screen_name,args.sram_corner,args.map_directory,args.clock_source)

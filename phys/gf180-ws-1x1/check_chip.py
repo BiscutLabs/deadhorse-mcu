@@ -4,6 +4,18 @@ ROOT=pathlib.Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
 from tools.pdk import liberty
 from dv.soc.analog.binding import interfaces,audit
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+
+def buffer_roots(module):
+ aliases={c['connections']['Y'][0]:c['connections']['A'][0] for c in module['cells'].values()
+          if c['type']=='$buf' and len(c['connections']['Y'])==len(c['connections']['A'])==1}
+ def root(bit):
+  seen=set()
+  while bit in aliases:
+   assert bit not in seen,'buffer cycle'
+   seen.add(bit);bit=aliases[bit]
+  return bit
+ return root
+
 def main():
  p=argparse.ArgumentParser()
  for name in ('chip','emit','reference','output'):p.add_argument('--'+name,required=True)
@@ -52,24 +64,38 @@ def main():
    counts[c['type']]+=1
    if c['type'] in design['modules'] and not design['modules'][c['type']].get('attributes',{}).get('blackbox'):walk(c['type'])
  walk('chip_top')
- for kind,count in {'gf180mcu_fd_io__bi_24t':40,'gf180mcu_fd_io__in_c':13,'gf180mcu_fd_io__in_s':1,'gf180mcu_fd_io__asig_5p0':2,
+ for kind,count in {'gf180mcu_fd_io__bi_24t':40,'gf180mcu_fd_io__in_c':14,'gf180mcu_fd_io__in_s':2,'gf180mcu_fd_io__asig_5p0':0,
   'LfRcMacro':1,'PorBrownoutMacro':1,'gf180mcu_ocd_ip_sram__sram1024x8m8wm1':16,'gf180mcu_ocd_ip_sram__sram512x8m8wm1':4}.items():assert counts[kind]==count,(kind,counts[kind])
  top=design['modules']['chip_top'];socket=design['modules'][top['cells']['i_chip_core']['type']]
  status={n:v for n,v in socket['netnames'].items() if n.startswith('status_')}
  assert len(status)==8 and all(int(v['attributes']['keep'],2)==1 for v in status.values())
- aliases={c['connections']['Y'][0]:c['connections']['A'][0] for c in top['cells'].values()
-          if c['type']=='$buf' and len(c['connections']['Y'])==len(c['connections']['A'])==1}
- def root(bit):
-  seen=set()
-  while bit in aliases:
-   assert bit not in seen;seen.add(bit);bit=aliases[bit]
-  return bit
+ root=buffer_roots(top)
  for core,pad_supply in (('VDD','DVDD'),('VSS','DVSS')):
   assert root(top['ports'][core]['bits'][0])==root(top['ports'][pad_supply]['bits'][0])
+ traces={}
+ for site,cell,port,index,socket_pin,core_pin,mux_pin in (
+    ('clk_pad','in_s','clk_PAD',0,'clk','oscIn','A'),
+    ('analog[0].pad','in_s','analog_PAD',0,'ext_clk_in','extClockIn','B'),
+    ('analog[1].pad','in_c','analog_PAD',1,'clk_src_sel','clockSourceSelect','S')):
+  receiver=top['cells'][site]
+  assert receiver['type']=='gf180mcu_fd_io__'+cell
+  wires=receiver['connections']
+  assert root(wires['PAD'][0])==root(top['ports'][port]['bits'][index])
+  assert wires['PD']==wires['PU']==['0']
+  assert root(wires['Y'][0])==root(top['cells']['i_chip_core']['connections'][socket_pin][0])
+  assert socket['ports'][socket_pin]['bits']==socket['cells']['soc']['connections'][core_pin]
+  traces[core_pin]=dict(site=site,pad=port,index=index,cell=cell,socket=socket_pin,mux_pin=mux_pin)
+ selected=soc['netnames']['selectedSourceClock']['bits']
+ soc_root=buffer_roots(soc)
+ mux,=[c for c in soc['cells'].values() if c['type']=='$mux' and
+       soc_root(c['connections']['Y'][0])==soc_root(selected[0])]
+ for pin,trace in traces.items():assert mux['connections'][trace['mux_pin']]==soc['ports'][pin]['bits']
+ for inst,pin in [('clocks','oscIn'),('resetDomains','sourceClock'),('digital','i1_usbClock')]:
+  assert soc['cells'][inst]['connections'][pin]==selected,(inst,pin)
  assert all(sha(ROOT/n)==h for n,h in inputs.items())
  result=dict(status='elaborated_not_physical',command=command,seconds=time.monotonic()-start,input_sha256=inputs,
   checked_counts={k:v for k,v in counts.items() if k.startswith('gf180mcu') or k in ('LfRcMacro','PorBrownoutMacro')},analog_binding=rows,
-  kept_status_ports=sorted(status),scope='Production logical hierarchy only; analogs are pin-only blackboxes, not physical abstracts')
+  kept_status_ports=sorted(status),clock_pad_traces=traces,scope='Production logical hierarchy only; analogs are pin-only blackboxes, not physical abstracts')
  result['artifact_sha256']={q.relative_to(out).as_posix():sha(q) for q in out.iterdir() if q.is_file()}
  (out/'result.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS production chip hierarchy, pad/SRAM inventory, status preservation and analog binding; no physical fit claim')
 if __name__=='__main__':main()

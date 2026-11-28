@@ -13,6 +13,29 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+def source_mode_sdc(original, source):
+    """Select the active physical parent while timing both package clock ports."""
+    if source not in ('primary', 'backup'):
+        raise ValueError('Unknown high-frequency source')
+    active, inactive = ('clk_PAD', 'analog_PAD[0]') if source == 'primary' else ('analog_PAD[0]', 'clk_PAD')
+    edits = {
+        'create_clock -name usb -period 20.833333333333333 [get_ports clk_PAD]':
+            f'set_case_analysis {int(source == "backup")} [get_ports {{analog_PAD[1]}}]\n'
+            f'create_clock -name unselected -period 20.833333333333333 [get_ports {{{inactive}}}]\n'
+            f'create_clock -name usb -period 20.833333333333333 [get_ports {{{active}}}]\n'
+            'set_input_transition 0.15 [get_ports {clk_PAD analog_PAD[0]}]',
+        'create_generated_clock -name main -source [get_ports clk_PAD]':
+            f'create_generated_clock -name main -source [get_ports {{{active}}}]',
+        'set_clock_transition 0.15 [get_clocks {usb main tck}]':
+            'set_clock_transition 0.15 [get_clocks {usb main tck unselected}]',
+    }
+    for old, new in edits.items():
+        if original.count(old) != 1:
+            raise ValueError('Missing or ambiguous source constraint: ' + old)
+        original = original.replace(old, new)
+    return original
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--map', required=True)
@@ -44,6 +67,21 @@ def main():
 
     divider = pin(PREFIX + prior['generated_clock_pin'])
     select = pin(PREFIX + prior['clock_mux_mode_pin'])
+    hf_source = prior.get('high_frequency_source', 'primary')
+    switched = PREFIX + 'clockSourceSelect' in chip['netnames']
+    assert switched == bool(prior.get('source_mux')), 'Clock screen and pad assembly differ'
+    if switched:
+        assert hf_source in ('primary', 'backup')
+        mux_name = PREFIX + prior['source_mux']
+        mux = chip['cells'][mux_name]['connections']
+        for lane, cell, kind, mux_pin in [
+                (None, 'clk_pad', 'in_s', 'I0'), (0, 'analog[0].pad', 'in_s', 'I1'),
+                (1, 'analog[1].pad', 'in_c', 'S')]:
+            pad = chip['cells'][cell]
+            assert pad['type'] == 'gf180mcu_fd_io__' + kind
+            port = chip['ports']['clk_PAD' if lane is None else 'analog_PAD']['bits'][lane or 0]
+            assert pad['connections']['PAD'] == [port] and pad['connections']['Y'] == mux[mux_pin]
+            assert pad['connections']['PU'] == pad['connections']['PD'] == ['0']
     for name in expected:
         pin(PREFIX + name)
     all_exceptions = None
@@ -131,7 +169,7 @@ set_input_transition 0.5 [get_ports {{rst_n_PAD input_PAD[*] bidir_PAD[*]}}]
  set_propagated_clock [all_clocks]
 }
 '''
-        (out / (mode + '.sdc')).write_text(clocks)
+        (out / (mode + '.sdc')).write_text(source_mode_sdc(clocks, hf_source) if switched else clocks)
     cfg = json.loads(template.read_text())
     cfg.update(PNR_SDC_FILE=str(out / 'rc.sdc'), SIGNOFF_SDC_FILE=str(out / 'rc.sdc'),
                FALLBACK_SDC=str(out / 'rc.sdc'),
@@ -150,6 +188,8 @@ set_input_transition 0.5 [get_ports {{rst_n_PAD input_PAD[*] bidir_PAD[*]}}]
     (out / 'initial-state.json').write_text(json.dumps(state, indent=2) + '\n')
     (out / 'expected-clocks.json').write_text(json.dumps({PREFIX + k: v for k, v in expected.items()}, indent=2))
     (out / 'result.json').write_text(json.dumps(dict(status='prepared_not_measured',
+        high_frequency_source=hf_source if switched else None,
+        source_mux=PREFIX + prior['source_mux'] if switched else None,
         input_sha256=input_hashes, exception_statements=len(all_exceptions),
         exception_registers=len(certified), clock_pins=len(expected),
         artifact_sha256={q.name: sha(q) for q in out.iterdir() if q.is_file()},

@@ -16,7 +16,9 @@ while the main clock is stopped; the lite watchdog continues.
 
 T33 supplements [the production SoC contract](soc.md). This is the digital
 boundary inventory and qualification checklist, not physical signoff. Clock
-rates are the D78 design contract: OSC_IN 48 MHz, divided main 8 MHz, AON
+rates follow D78 and D114. CLK_SRC_SEL selects OSC_IN or EXT_CLK_IN before
+power-up. References below to the OSC_IN domain denote the selected 48 MHz
+source for USB, the source counter and its reset release. Divided main is 8 MHz, AON
 nominal 32 kHz. TCK is independent. Related main/USB clocks retain their CDC.
 
 ## Reset cohorts

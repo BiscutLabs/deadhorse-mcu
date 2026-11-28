@@ -10,7 +10,7 @@ in place. Independent T43 review covers the socket wiring and D110 behavior.
 | src/chip_core.sv | Replace example counter/SRAM user design with authored Deadhorse production socket binding | Production integration, no feature/profile change |
 | src/chip_pad_feedback.sv | Add legal pad enable/local-feedback logic | D110 approved contract |
 | src/generated_defines.svh | Select existing 1x1 slot, fd_io and OCD SRAM | Existing template configuration mechanism |
-| src/chip_top.sv | No production change; named simulation copy adds LF/POR model-stimulus ports and connections | Verification only; real pads and core feature set retained |
+| src/chip_top.sv | D114 applies `t45-north-clock-pads.patch` to the authenticated template. Replace north analog[0]/[1] at their original bond positions by in_s/in_c input receivers and route both Y outputs to the socket. The named simulation copy additionally exposes the LF/POR model inputs | Two static HF clock selection pins, existing supply and pad-ring hookups |
 | librelane config (build copy) | `prepare_fit.py` binds emitted production RTL, explicit3.3V corners, actual SRAM/analog views and placements | Pre-global-placement smoke; production multidomain timing measured separately |
 | librelane/pdn/pdn_cfg.tcl (build copy) | Select existing3.3V SRAM branch and append `analog_pdn.tcl` local supply rings/stripes | Real macro power-pin access; canonical template unchanged |
 

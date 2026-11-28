@@ -106,6 +106,10 @@ analog output is credited as a controllable scan input or test observation.
 
 ## Safe output ownership
 
+D114 uses CLK_SRC_SEL held low throughout manufacturing test. The tester
+drives the dedicated OSC_IN pin for shift/capture. JTAG entry uses TCK.
+Functional testing exercises both HF sources with the strap fixed per run.
+
 These clamps are driven by unscanned test mode, never scan enable or scanned
 functional state. They persist during capture.
 

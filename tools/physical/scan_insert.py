@@ -93,6 +93,9 @@ def main():
             'gf180mcu_ocd_ip_sram__sram1024x8m8wm1':16,
             'gf180mcu_ocd_ip_sram__sram512x8m8wm1':4,'LfRcMacro':1,'PorBrownoutMacro':1,
             **{'gf180mcu_ws_ip__'+name:1 for name in ('marker','project_id','qrcode_id','shuttle_id','logo')}}
+        if 'clock_source_select' in m:
+            del expected_macros['gf180mcu_fd_io__asig_5p0']
+            expected_macros.update(gf180mcu_fd_io__in_s=2, gf180mcu_fd_io__in_c=14)
         if result['macro_inventory']!=expected_macros:raise ValueError('Unknown/excluded macro inventory')
         io_paths=[p for p in imp['inputs'] if p.endswith('gf180mcu_fd_io__tt_025C_3v30.lib')]
         if len(io_paths)!=1:raise ValueError('Missing authenticated pad Liberty')

@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from tools.physical.scan_cells import groups, model
 sys.path.insert(0,str(ROOT/'hw/top/reference/measurements'))
-from plan04_screen import clock_manifest
+from plan04_screen import clock_manifest, source_mux
 
 def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
@@ -103,7 +103,9 @@ def origin(bit):
         path.append(name);bit=cell['connections']['I'][0]
     return dict(net=net(bit),buffers=path)
 
-clock_roots={top['ports']['oscIn']['bits'][0]:'OSC_IN',
+mux=source_mux(top)
+hf_root=(top['cells'][mux]['connections']['Z'][0] if mux else top['ports']['oscIn']['bits'][0])
+clock_roots={hf_root:'selected high-frequency source' if mux else 'OSC_IN',
     top['ports']['pins_inactive_jtagTck']['bits'][0]:'TCK',
     top['netnames']['_clocks_ungatedClock']['bits'][0]:'main divide-by-six output',
     top['netnames']['digital.subsystem.usb.aonClock']['bits'][0]:'static AON source selection'}

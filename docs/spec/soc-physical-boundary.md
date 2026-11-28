@@ -62,3 +62,17 @@ The selected sources are preserved under
 `hw/top/reference/measurements/t32/`. T38 must implement and verify the actual
 chip boundary and clock/reset trees; a smaller measurement graph alone is not
 a pad-ring, routing or physical-fit result.
+
+For T38 after D114, include both north receivers in the pad ring. Time each
+48 MHz source from its package pad through the selected mux, USB tree and
+generated /6 main clock. Cross both static HF choices with both AON sources.
+TCK keeps its independent root. The board holds CLK_SRC_SEL fixed while
+powered. The T37 tester drives the dedicated clock pad with CLK_SRC_SEL low.
+The physical pin map is in [the SoC specification](soc.md).
+
+On the T44 compact checkpoint the initial low-drive mux in series with the
+first CTS buffer introduced hold failures at USB VBUS capture pins. The T45
+placement uses a `mux2_4` in the former `clkbuf_16` location driving the two
+existing child branches. For a new tree, check both active pad-to-root paths
+and remeasure the constrained VBUS endpoints against the matched baseline.
+Keep the combinational VBUS-loss interlock intact.

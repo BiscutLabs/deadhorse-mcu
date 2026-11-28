@@ -136,7 +136,7 @@ class SocMapTests(unittest.TestCase):
         self.assertEqual(table['pending'], 0x40030010)
 
     def test_pin_accounting_counts_physical_groups_once(self):
-        self.assertEqual(soc.pin_usage(self.model), {'bidirectional': 40, 'input_only': 12})
+        self.assertEqual(soc.pin_usage(self.model), {'bidirectional': 40, 'input_only': 14})
         for direction, bucket in [('input', 'input_only'), ('output', 'bidirectional'),
                                   ('bidirectional', 'bidirectional'), ('open_drain', 'bidirectional')]:
             model=copy.deepcopy(self.model)
@@ -147,7 +147,7 @@ class SocMapTests(unittest.TestCase):
         model=copy.deepcopy(self.model)
         model['pins']['spi_miso'].update(direction='output', safe='disabled')
         model['pins']['spi_mosi'].update(direction='input', safe='input')
-        self.assertEqual(soc.pin_usage(model), {'bidirectional': 40, 'input_only': 12})
+        self.assertEqual(soc.pin_usage(model), {'bidirectional': 40, 'input_only': 14})
         with self.assertRaisesRegex(ValueError, 'Logical pin contract differs: spi_mosi'):
             soc.validate(model)
 

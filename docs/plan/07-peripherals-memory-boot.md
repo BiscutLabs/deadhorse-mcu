@@ -137,7 +137,9 @@ This is an inventory estimate, not pad placement or electrical qualification.
 
 | Dedicated clock/control function | Direction | Reset/startup contract |
 | --- | --- | --- |
-| OSC_IN | Clock input | External 48 MHz CMOS, USB directly and main /6 |
+| OSC_IN | Clock input | Primary 48 MHz CMOS source, selected when CLK_SRC_SEL is low |
+| EXT_CLK_IN | Clock input | D114 backup 48 MHz CMOS at north site 0. The selected source feeds USB and main /6 |
+| CLK_SRC_SEL | Static strap input | North site 1, board pull-down. Set high before power-up for backup, hold fixed while powered |
 | OSC_EN | Output | High during reset, board pull-up; controls true oscillator standby |
 | AON_CLK_IN | Clock input | First-silicon external AON fallback |
 | AON_CLK_SEL | Strap input | Sample while reset held, freeze before domain release |

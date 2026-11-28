@@ -1,12 +1,19 @@
 """Production pad path to real ROM UART recovery, existing analog-model fixture."""
-import argparse,hashlib,json,pathlib,subprocess,sys,time
+import argparse,hashlib,json,pathlib,re,subprocess,sys,time
+from concurrent.futures import ThreadPoolExecutor
 ROOT=pathlib.Path(__file__).resolve().parents[3];HERE=pathlib.Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'dv/soc/boot'))
 from wire_protocol import request,replies
 from pad_model import prepare
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
- p=argparse.ArgumentParser();p.add_argument('--chip',required=True);p.add_argument('--output',required=True);a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('--chip',required=True);p.add_argument('--output',required=True)
+ p.add_argument('--application-flash',type=pathlib.Path,help='Run normal boot with this built NOR image and the package GPIO/USB host')
+ a=p.parse_args()
+ flash=None
+ if a.application_flash:
+  flash=(ROOT/a.application_flash).resolve();flash.relative_to(ROOT/'build')
+  if not flash.is_file():raise ValueError('Missing application flash image')
  chip=(ROOT/a.chip).resolve();out=(ROOT/a.output).resolve();emit=out/'emit'
  for q in (chip,emit,out):q.relative_to(ROOT/'build')
  out.mkdir(parents=True,exist_ok=False)
@@ -14,13 +21,16 @@ def main():
  for n,h in prepared['input_sha256'].items():assert sha(ROOT/n)==h
  for n,h in prepared['artifact_sha256'].items():assert sha(chip/n)==h
  pad=out/'pad_model.v';model_patch=prepare(pad)
- receipt=dict(status='running',commands=[],cases={},scope='Finite pin-only UART recovery boot/reset smoke; existing analog-model substitution, not analog or memory-macro signoff')
+ receipt=dict(status='running',commands=[],cases={},scope='Package clock selection and ROM UART recovery, with optional normal-mode application. Physical pad models and behavioral analog and SRAM models.')
  receipt['pad_model_patch']=model_patch
- def run(cmd,label):
+ def run(cmd,label,expected_failure=None):
   start=time.monotonic()
   with (out/(label+'.log')).open('w') as log:r=subprocess.run(list(map(str,cmd)),cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,timeout=600)
   receipt['commands'].append(dict(command=list(map(str,cmd)),seconds=time.monotonic()-start,returncode=r.returncode))
-  assert r.returncode==0,label
+  if expected_failure is None:assert r.returncode==0,label
+  else:
+   if r.returncode!=1 or expected_failure not in (out/(label+'.log')).read_text().splitlines():
+    raise ValueError('Wrong negative-control outcome: '+label)
  rom_dir=ROOT/'build/t36/rom';rom_receipt=json.loads((rom_dir/'result.json').read_text())
  assert rom_receipt['status']=='built' and rom_receipt['negative_control'] is None
  for n,h in rom_receipt['source_sha256'].items():assert sha(pathlib.Path(n))==h,n
@@ -32,12 +42,17 @@ def main():
  receipt['emission_source_sha256']=sources_before
  run([sys.executable,'tools/sbt.py',f'hw/Test/runMain deadhorse.top.EmitPadModel {emit.relative_to(ROOT).as_posix()}'],'emit')
  wrapper=out/'PadBootTest.sv';wrapper.write_text('''`timescale 1ns/1ps
-module PadBootTest(input clk,reset_n,model_lfClock,model_porReference,
+module PadBootTest(input clk,backup,select_backup,wall_clock,reset_n,model_lfClock,model_porReference,
  input [11:0] model_supplyMv,inputs,
  input [39:0] external_data,external_enable,output [39:0] observed,
- output [39:0] drive,output [6:0] status);
+ output [39:0] drive,output selected_clock,output [6:0] status);
  wire clock_pad=clk;wire reset_pad=reset_n;wire [11:0] inputs_pad=inputs;
- tri [39:0] pads;tri [1:0] analog;
+ tri [39:0] pads;wire [1:0] analog={select_backup,backup};
+`ifdef T45_APPLICATION
+ // USB full-speed board attach and host pulldowns. External USB drive is strong.
+ assign (weak1, weak0) pads = {4'bzzzz, 1'b0, pads[36], {34{1'bz}}};
+`endif
+ assign selected_clock=dut.i_chip_core.soc.selectedSourceClock;
  for(genvar i=0;i<40;i=i+1) begin assign pads[i]=external_enable[i]?external_data[i]:1'bz;end
  assign observed=pads;
  assign drive=dut.bidir_CORE2PAD_OE;
@@ -52,7 +67,7 @@ module PadBootTest(input clk,reset_n,model_lfClock,model_porReference,
   assert(dut.bidir_CORE2PAD_PU==0 && dut.bidir_CORE2PAD_PD==0);
   assert((dut.bidir_CORE2PAD_IE & dut.bidir_CORE2PAD_OE)==0);
  end
- always @(negedge clk) if(!reset_n) begin
+ always @(negedge wall_clock) if(!reset_n) begin
   #5; // Settle the foundry model's 1 ns reset-pad propagation first.
   assert(dut.bidir_CORE2PAD_OE==40'h1000000001);
   assert(dut.bidir_CORE2PAD[0] && !dut.bidir_CORE2PAD[36]);
@@ -66,20 +81,51 @@ endmodule
  control=out/'warnings.vlt';control.write_text('`verilator_config\n'+f'lint_off -rule CMPCONST -file "{emit}/dm_csrs.sv" -match "Comparison is constant due to limited range*"\n'+f'lint_off -rule SPECIFYIGN -file "{pad}"\n')
  with control.open('a') as f:
   for pin in ('DVDD','DVSS','VDD','VSS'):
-   f.write(f'lint_off -rule PINMISSING -file "{chip}/src/chip_top.sv" -match "Instance has missing pin: \'{pin}\'"\n')
+   f.write(f'lint_off -rule PINMISSING -file "*/chip_top.sv" -match "Instance has missing pin: \'{pin}\'"\n')
  inputs=[*sources,control,HERE/'pad_boot.cpp',HERE/'pad_model.py',pathlib.Path(__file__),ROOT/'dv/soc/boot/nor.hpp',ROOT/'dv/soc/boot/wire_protocol.py',chip/'chip-receipt.json',ROOT/'tools/env/lock.json',rom_dir/'rom.hex',rom_dir/'result.json']
+ if flash:
+  headers=sorted(HERE.glob('pad_e2e*.hpp'))
+  if HERE/'pad_e2e.hpp' not in headers:raise ValueError('Missing package application host')
+  inputs.extend([flash,*headers])
  receipt['input_sha256']={str(q.relative_to(ROOT)):sha(q) for q in inputs}
  try:
-  run(['verilator','--cc','--exe','--build','--assert','--timing','--timescale','1ns/1ps','-Dfunctional',
-   '-DENABLE_INITIAL_MEM_','-DENABLE_INITIAL_REG_','-I'+str(chip/'src'),'-j','4','--top-module','PadBootTest',
-   '-CFLAGS','-I'+str(ROOT/'dv/soc/boot'),'--Mdir',out/'obj',control,*sources,HERE/'pad_boot.cpp'],'compile')
+  cflags='-I'+str(ROOT/'dv/soc/boot')
+  if flash:cflags+=' -DT45_PAD_APPLICATION -I'+str(HERE)
+  def compile_model(directory,file_list):
+   run(['verilator','--cc','--exe','--build','--assert','--timing','--timescale','1ns/1ps','-Dfunctional',
+    *(['-DT45_APPLICATION'] if flash else []),'-DENABLE_INITIAL_MEM_','-DENABLE_INITIAL_REG_',
+    '-I'+str(chip/'src'),'-j','4','--top-module','PadBootTest','-CFLAGS',cflags,'--Mdir',out/directory,
+    control,*file_list,HERE/'pad_boot.cpp'],'compile-'+directory)
+  compile_model('obj',sources)
   host=out/'request.bin';host.write_bytes(request(5,1))
-  for selection,bypass in ((0,0),(1,1)):
-   label=f'aon{selection}-bypass{bypass}';response=out/(label+'.reply')
-   run([out/'obj/VPadBootTest',host,response,str(selection),str(bypass)],label)
-   expected=[dict(op=5,seq=1,address=0,payload=b'\0\1'+(0x35304844).to_bytes(4,'little')+(0x117).to_bytes(4,'little'))]
-   for epoch in (0,1):assert replies(pathlib.Path(str(response)+str(epoch)).read_bytes())==expected
-   receipt['cases'][label]='two exact gateway-v1 replies: initial boot and cold reset'
+  expected=[dict(op=5,seq=1,address=0,payload=b'\0\1'+(0x35304844).to_bytes(4,'little')+(0x117).to_bytes(4,'little'))]
+  def execute(case):
+   hf,aon,bypass,other,scenario=case
+   label=f'{scenario}-hf{hf}-aon{aon}-bypass{bypass}-{other}'
+   response=out/(label+'.reply')
+   run([out/'obj/VPadBootTest',host,response,aon,bypass,hf,other,scenario,*([flash] if flash else [])],label)
+   if scenario=='recovery':
+    for epoch in (0,1):assert replies(pathlib.Path(str(response)+str(epoch)).read_bytes())==expected
+    receipt['cases'][label]='Exact UART discovery reply at initial and cold-reset boot'
+   else:receipt['cases'][label]=(out/(label+'.log')).read_text().splitlines()[-1]
+  if flash:cases=[(hf,hf,hf,'low','application') for hf in (0,1)]
+  else:
+   cases=[(hf,(index+hf)%2,(index+hf)%2,other,'recovery') for hf in (0,1)
+          for index,other in enumerate(('low','high','toggle'))]
+   cases.extend((hf,hf,hf,'toggle',missing) for hf in (0,1) for missing in ('missing-low','missing-high'))
+  with ThreadPoolExecutor(max_workers=4) as workers:list(workers.map(execute,cases))
+  if not flash:
+   # Swap the actual PAD terminals on the authenticated receiver instances.
+   top=chip/'src/chip_top.sv'; mutant=out/'fault'/top.name;mutant.parent.mkdir()
+   text=top.read_text()
+   for before,after in [('clk_PAD','T45_SWAP_PRIMARY'),('analog_PAD[0]','clk_PAD'),('T45_SWAP_PRIMARY','analog_PAD[0]')]:
+    text,count=re.subn(r'(\.PAD\s*\(\s*)'+re.escape(before)+r'(\s*\))',lambda m:m[1]+after+m[2],text)
+    if count!=1:raise ValueError('Ambiguous package terminal in fault fixture: '+before)
+   mutant.write_text(text)
+   compile_model('obj-swapped',[mutant if f==top else f for f in sources])
+   run([out/'obj-swapped/VPadBootTest',host,out/'swapped.reply',1,1,1,'toggle','missing-low'],
+       'swapped-pad-fault',expected_failure='Unselected clock reached selected root')
+   receipt['cases']['swapped-pad-fault']='Swapped primary and backup receiver PAD terminals rejected'
   assert all(sha(ROOT/n)==h for n,h in receipt['input_sha256'].items())
   assert all(sha(ROOT/n)==h for n,h in sources_before.items())
   receipt['status']='pass'
@@ -88,5 +134,5 @@ endmodule
  finally:
   receipt['artifact_sha256']={str(q.relative_to(out)):sha(q) for q in out.rglob('*') if q.is_file() and q.name!='result.json'}
   (out/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
- print('PASS four pad-level ROM boots and exact UART gateway replies; no CI')
+ print('PASS package verification:',len(receipt['cases']),'cases')
 if __name__=='__main__':main()

@@ -9,8 +9,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
+from hw.top.reference.measurements.plan04_screen import source_mux
 PREFIX = 'gf180mcu_fd_sc_mcu7t5v0__'
 HIER = 'i_chip_core.soc.'
 ACCESS = {
@@ -106,10 +109,12 @@ def plan(core, physical):
         pc = physical['cells'][HIER+name]
         if pc['type'] != cell['type'] or set(pc['connections']) != set(cell['connections']):
             raise ValueError('Physical/canonical cell mismatch: ' + name)
+    mux = source_mux(core)
     return dict(excluded={HIER+n: a for n, a in excluded.items()}, lanes=lanes,
         mode=[HIER+outputs[core['netnames']['_testAccess_testMode']['bits'][0]][0], 'Q'],
         enable=port('pins_uartRx_2')[0], reset_n=port('pins_uartRx_1')[0],
-        osc=port('oscIn')[0], tck=port('pins_inactive_jtagTck')[0],
+        osc=[HIER+mux,'Z'] if mux else port('oscIn')[0], tck=port('pins_inactive_jtagTck')[0],
+        **({'clock_source_select':port('clockSourceSelect')[0]} if mux else {}),
         inputs=port('pins_inactive_gpioIn', 3)+port('pins_inactive_timerIn', 4),
         clock_gates=gates,
         eligible=sum(len(r['cells']) for r in lanes),

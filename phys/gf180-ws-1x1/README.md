@@ -30,18 +30,19 @@ an old proof. Historical PLAN03/T32 replay scripts and `tools/t13_gate.py` retai
 old evidence provenance. The latter's strict configuration check needs a separate
 requalification before aggregate acceptance; it has not been waived or run here.
 
-`pad-map.yaml` assigns every production signal with no digital spare pads and
-two unassigned analog pads. This is a checked logical map, not placed fit.
+`pad-map.yaml` assigns every production signal. D114 uses both north analog
+bond sites for input receivers. Site 0 carries EXT_CLK_IN and site 1 carries
+the static CLK_SRC_SEL board strap. All signal sites are assigned.
 The approved library and SRAM inventory are D109; D110 supplies the explicit
 pad-readback contract. `chip_core.sv` binds the existing production SoC to the
-unmodified template chip_top socket; `chip_pad_feedback.sv` implements legal
+template chip_top socket through the documented D114 patch; `chip_pad_feedback.sv` implements legal
 IE/OE controls and local feedback. These are combinational pad-boundary glue,
 the narrow D105 SV exception, not new peripheral logic or clock crossings.
 Status observations remain kept internal nets; LF/POR and supply connections
 remain in the production core. No debug/test input is tied off at this boundary.
 
-`prepare_chip.py` authenticates template sources, replaces only the example
-core socket and records input/output hashes and adaptations. Its simulation
+`prepare_chip.py` authenticates template sources, applies the two-receiver
+patch, replaces the example core socket and records input/output hashes. Its simulation
 option exposes the existing named analog-model stimulus through fixture-only
 ports; those ports are absent from production. See [patch list](patches/README.md).
 `prepare_fit.py` combines that copy with the current SRAM inventory, explicit
@@ -63,7 +64,8 @@ is modified; strength, specify timing and electrical equivalence are not claimed
 `physical-env.lock.json` pins the Nix bootstrap and template flake. The measured
 toolchain reports LibreLane v3.1.0.dev3. `Physical.Dockerfile` records the build
 recipe but has not itself been built; the measured flow uses the cached image
-from the authenticated bootstrap. No upstream source patches have been applied.
+from the authenticated bootstrap. The D114 physical and logical adaptations are
+listed in [patches/README.md](patches/README.md).
 
 Run in the pinned environment (prefix Python commands with
 `python tools/env/run.py run --`):
@@ -78,6 +80,23 @@ The source checkout must match the full lock revision; output directories must
 be new. Comparison reports file hashes, cell/LEF inventories and pinned SRAM
 view identity. Missing baseline corners or used definitions fail closed.
 Text identity does not replace timing, electrical or physical qualification.
+
+For the D114 package tests, prepare the production SoC map and T36 ROM as
+described in [the boot ROM report](../../docs/plan/tasks/reports/T36.md).
+With the pinned template checkout and pad libraries available, use fresh
+output directories for preparation and each simulation:
+
+```text
+python phys/gf180-ws-1x1/prepare_chip.py --source build/t43/upstream --simulation --output build/t45/chip-sim
+python phys/gf180-ws-1x1/dv/pad_boot.py --chip build/t45/chip-sim --output build/t45/clock-boot
+python phys/gf180-ws-1x1/dv/pad_e2e.py --chip build/t45/chip-sim --output build/t45/clock-application
+```
+
+The first simulator exercises ROM UART recovery and clock faults. The second
+builds a flash application, boots it normally and checks firmware GPIO echo
+and a complete USB device-descriptor transfer with each oscillator selected.
+The board drives the clock, select and reset pads and observes the GPIO, UART
+and USB pins. Both commands write their receipts under the requested output.
 
 See the [pad-readback proposal](../../docs/spec/t43-pad-readback-decision.md)
 and [T43 report](../../docs/plan/tasks/reports/T43.md) for remaining work.

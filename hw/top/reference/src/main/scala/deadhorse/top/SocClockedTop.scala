@@ -34,6 +34,11 @@ class DeadhorseSoc(config: String,uartJson: String,romImage: String,
   extends RawModule {
   require(i1Config.exists(_.mainMHz==8),"Production main clock is OSC_IN / 6 at 8 MHz")
   val oscIn=IO(Input(Clock()));val oscEn=IO(Output(Bool()))
+  val extClockIn = IO(Input(Clock()))
+  val clockSourceSelect = IO(Input(Bool()))
+  // Board strap is fixed before power-up. Neither source has to run to select it.
+  val selectedSourceClock = Mux(clockSourceSelect, extClockIn.asBool, oscIn.asBool).asClock
+  dontTouch(selectedSourceClock)
   val aonClockIn=IO(Input(Clock()));val aonClockSelect=IO(Input(Bool()));val porBypass=IO(Input(Bool()))
   val externalReset_n=IO(Input(Bool()));val pins=IO(new SocPhysicalPins)
   val testAccess=Module(new SocTestAccess)
@@ -72,13 +77,13 @@ class DeadhorseSoc(config: String,uartJson: String,romImage: String,
   // Normal POR must initialize the unscanned controller even if the external
   // pin is never asserted. In the required bypass test setup, cold==pin.
   testAccess.externalReset_n:=externalReset_n && clocks.coldReset_n
-  clocks.oscIn:=oscIn;clocks.rcClock:=rc;clocks.aonClockIn:=aonClockIn
+  clocks.oscIn:=selectedSourceClock;clocks.rcClock:=rc;clocks.aonClockIn:=aonClockIn
   clocks.externalReset_n:=externalReset_n;clocks.supplyReset_n:=supplyReset
   clocks.aonClockSelect:=aonClockSelect;clocks.porBypass:=porBypass
   val digital=Module(new SocDigitalAssembly(config,uartJson,romImage,gateTarget,readLatency,banks,i1Config,withRvfi=analogModels,externalResetDomains=true))
   val resetDomains=Module(new SocResetDomains)
   resetDomains.mainClock:=clocks.ungatedClock;resetDomains.aonClock:=clocks.aonClock
-  resetDomains.sourceClock:=oscIn;resetDomains.scanClock:=pins.inactive.jtagTck.asClock
+  resetDomains.sourceClock:=selectedSourceClock;resetDomains.scanClock:=pins.inactive.jtagTck.asClock
   resetDomains.cold_n:=clocks.coldReset_n;resetDomains.pin_n:=externalReset_n
   resetDomains.warm_n:=digital.requestedWarm_n
   resetDomains.aonQualified:=clocks.aonReset_n;resetDomains.mainQualified:=clocks.serviceReset_n
@@ -92,7 +97,7 @@ class DeadhorseSoc(config: String,uartJson: String,romImage: String,
   digital.warmReset_n:=clocks.warmReset_n;digital.mainServiceReset_n:=clocks.serviceReset_n
   digital.mainCoreReset_n:=true.B
   val p=digital.i1.get
-  p.aonClock:=clocks.aonClock;p.usbClock:=oscIn
+  p.aonClock:=clocks.aonClock;p.usbClock:=selectedSourceClock
   p.aonServiceReset_n:=clocks.aonReset_n;p.usbServiceReset_n:=clocks.usbServiceReset_n
   clocks.epochClear.get:=p.clockControl.epochClear;p.clockControl.clearAck:=clocks.clearAck.get
   p.clockControl.reset_n:=clocks.aonReset_n

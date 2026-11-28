@@ -1,0 +1,46 @@
+--- a/src/chip_top.sv
++++ b/src/chip_top.sv
+@@ -215,20 +215,20 @@
+     end
+     endgenerate
+ 
+-    generate
+-    for (genvar i=0; i<NUM_ANALOG_PADS; i++) begin : analog
+-        (* keep *)
+-        `gf180mcu_xxx_io__asig_5p0 pad (
+-            `ifdef USE_POWER_PINS
+-            .DVDD   (DVDD),
+-            .DVSS   (DVSS),
+-            .VDD    (VDD),
+-            .VSS    (VSS),
+-            `endif
+-            .ASIG5V (analog_PAD[i])
+-        );
+-    end
+-    endgenerate
++    // North bond locations retain the slot names used by the pad-ring flow.
++    wire ext_clk_in, clk_src_sel;
++    (* keep *) `gf180mcu_xxx_io__in_s \analog[0].pad (
++        `ifdef USE_POWER_PINS
++        .DVDD(DVDD), .DVSS(DVSS), .VDD(VDD), .VSS(VSS),
++        `endif
++        .PAD(analog_PAD[0]), .Y(ext_clk_in), .PU(1'b0), .PD(1'b0)
++    );
++    (* keep *) `gf180mcu_xxx_io__in_c \analog[1].pad (
++        `ifdef USE_POWER_PINS
++        .DVDD(DVDD), .DVSS(DVSS), .VDD(VDD), .VSS(VSS),
++        `endif
++        .PAD(analog_PAD[1]), .Y(clk_src_sel), .PU(1'b0), .PD(1'b0)
++    );
+ 
+     // Core design
+ 
+@@ -258,7 +258,7 @@
+         .bidir_pu   (bidir_CORE2PAD_PU),
+         .bidir_pd   (bidir_CORE2PAD_PD),
+         
+-        .analog     (analog_PAD)
++        .ext_clk_in (ext_clk_in), .clk_src_sel (clk_src_sel)
+     );
+     
+     // Do not remove, necessary for tapeout

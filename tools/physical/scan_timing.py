@@ -40,6 +40,9 @@ def main():
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--mode', choices=('shift', 'capture', 'reset', 'functional-rc', 'functional-external'), required=True)
     p.add_argument('--functional', type=Path)
+    p.add_argument('--insert', type=Path, default=Path('build/t37/insert05'))
+    p.add_argument('--campaign', type=Path, default=Path('build/t37/campaign01'))
+    p.add_argument('--manifest', type=Path, default=Path('build/t37/scan-manifest02.json'))
     p.add_argument('--corner', choices=('ss', 'ff'), default='ss')
     a = p.parse_args(); out = a.output.resolve(); out.relative_to(ROOT / 'build')
     functional=a.mode.startswith('functional-')
@@ -50,24 +53,28 @@ def main():
     audit = json.loads((a.audit / 'result.json').read_text())
     assert audit['status'] == 'pass_preserved_physical_graph'
     assert sha(state['odb']) in audit['input_sha256'].values(), 'Unreviewed physical database'
-    insert = ROOT / 'build/t37/insert05'
+    insert = ROOT / a.insert
     receipt = json.loads((insert / 'result.json').read_text())
     assert receipt['status'] == 'pass_unplaced_insertion'
     assert sha(insert / 'after.json') == receipt['artifacts']['after.json']
     assert sha(insert / 'chains.json') == receipt['artifacts']['chains.json']
     graph = json.loads((insert / 'after.json').read_text())
     rows = json.loads((insert / 'chains.json').read_text())
-    assert sum(len(r['cells']) for r in rows) == 20380
     control = receipt['controls']
-    campaign = ROOT / 'build/t37/campaign01'
+    campaign = ROOT / a.campaign
     cr = json.loads((campaign / 'result.json').read_text())
     assert cr['status'] == 'measured_physical_SA_campaign'
     vector = campaign / cr['batches'][0]['file']
     assert sha(vector) == cr['batches'][0]['sha256']
     fixture = json.loads(vector.read_text())
-    manifest_path = ROOT / 'build/t37/scan-manifest02.json'
+    manifest_path = ROOT / a.manifest
     manifest = json.loads(manifest_path.read_text())
     assert sha(manifest_path) in receipt['input_sha256'].values()
+    assert sum(len(r['cells']) for r in rows) == manifest['eligible']
+    if 'clock_source_select' in manifest:
+        assert fixture['fixed_fixture'].get('analog_PAD[1]') == 0, 'T37 scan requires primary strap low'
+    else:
+        assert manifest['eligible'] == 20380, 'Historical T37 scan inventory changed'
     def driver(net):
         found = [n + '/' + pin for n, c in graph.items() for pin, wire in c['pins'].items()
                  if wire == net and pin in control['output_pins'][c['type']]]

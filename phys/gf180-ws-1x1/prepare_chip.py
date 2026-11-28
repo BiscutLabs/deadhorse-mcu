@@ -10,9 +10,16 @@ def main():
     out=(ROOT/a.output).resolve();out.relative_to(ROOT/'build')
     subprocess.run([sys.executable,str(HERE/'prepare_template.py'),'--source',a.source,'--output',a.output],check=True,cwd=ROOT)
     original=json.loads((out/'receipt.json').read_text())
-    files=['chip_core.sv','chip_pad_feedback.sv','pad-map.yaml','prepare_chip.py']
+    files=['chip_core.sv','chip_pad_feedback.sv','pad-map.yaml','prepare_chip.py',
+           'patches/t45-north-clock-pads.patch']
     inputs={str((HERE/n).relative_to(ROOT)):sha(HERE/n) for n in files}
     replacements=[]
+    top=out/'src/chip_top.sv'
+    before=sha(top)
+    subprocess.run(['patch','--batch','--forward','--fuzz=0','-p1','-i',
+                    str(HERE/'patches/t45-north-clock-pads.patch')],cwd=out,check=True)
+    replacements.append(dict(file='src/chip_top.sv',before=before,after=sha(top),
+                             reason='D114 north clock and static strap receivers at existing bond sites'))
     target=out/'src/chip_core.sv'
     replacements.append(dict(file='src/chip_core.sv',before=sha(target),after=sha(HERE/'chip_core.sv'),reason='Replace example core with production SoC socket binding'))
     target.write_bytes((HERE/'chip_core.sv').read_bytes())

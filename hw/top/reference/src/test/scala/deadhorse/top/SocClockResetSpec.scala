@@ -53,6 +53,7 @@ class SocClockResetSpec extends AnyFunSuite with ChiselSim with SocDebugLintConf
   def design=new SocAnalogModelTest("build/t20/map/soc.json",SocProduction.config().uart,
     Paths.get("build/t20/i0-firmware/boot.hex").toAbsolutePath.toString)
   def pins(d: SocAnalogModelTest): Unit={
+    d.clockSourceSelect.poke(false.B)
     d.pins.aonExtraIn.poke(0.U);d.pins.uartRx.foreach(_.poke(true.B));d.pins.spiMiso.poke(false.B)
     d.pins.i2cSclIn.poke(true.B);d.pins.i2cSdaIn.poke(true.B)
 
@@ -131,30 +132,41 @@ class SocClockResetSpec extends AnyFunSuite with ChiselSim with SocDebugLintConf
       assert((d.status.resetCauses.peek().litValue & 4)!=0,"PIN_RESET_CAUSE_LOST")
     }
   }
-  test("production never-starting oscillator faults with main held and OSC_EN high") {
+  for(backup <- Seq(false,true)) test(
+      (if(backup) "T45 alternate 48 MHz: " else "") +
+      "production never-starting oscillator faults with main held and OSC_EN high") {
     simulateRaw(design,settings=settings,firtoolOpts=gate) {d=>
-      pins(d);d.porBypass.poke(false.B);d.aonClockSelect.poke(false.B);d.externalReset_n.poke(true.B)
+      pins(d);d.clockSourceSelect.poke(backup.B);d.porBypass.poke(false.B)
+      d.aonClockSelect.poke(false.B);d.externalReset_n.poke(true.B)
+      val selected=if(backup) d.extClockIn else d.oscIn
+      val other=if(backup) d.oscIn else d.extClockIn
       val m=d.model.get;m.supplyMv.poke(0.U);m.porReference.step(3);m.lfClock.step(4)
       m.supplyMv.poke(3300.U);m.porReference.step(1002)
-      m.lfClock.step(4700)
+      // The board-selected source never starts. Edges on the other pin
+      // continue throughout the startup timeout.
+      for(_<-0 until 470) {other.step(150);m.lfClock.step(10)}
       d.status.aonReleased.expect(true.B);d.status.servicesReleased.expect(false.B)
-      d.status.fault.expect(true.B);d.oscEn.expect(true.B)
-      // A late source cannot bypass the latched failed-start state.
-      for(_<-0 until 20) {d.oscIn.step(1500);m.lfClock.step()}
+      d.status.sourceStable.expect(false.B);d.status.fault.expect(true.B);d.oscEn.expect(true.B)
+      // A late selected source cannot bypass the latched failed-start state.
+      for(_<-0 until 20) {selected.step(1500);m.lfClock.step()}
       d.status.servicesReleased.expect(false.B);d.status.mainLevel.expect(false.B);d.oscEn.expect(true.B)
     }
   }
-  test("real JTAG ndmreset preserves debug and requalifies its clock before warm release") {
+  for(backup <- Seq(false,true)) test(
+      (if(backup) "T45 alternate 48 MHz and external AON: " else "") +
+      "real JTAG ndmreset preserves debug and requalifies its clock before warm release") {
     val probeSettings=Settings.defaultRaw[SocOscSleepProbe].copy(
       randomization=Randomization.random.copy(memories=false)).withLibraryPaths(Seq(Paths.get(
       "hw/vendor/ibex_ref/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_clock_gating.sv").toAbsolutePath.toString))
     simulateRaw(new SocOscSleepProbe,settings=probeSettings,firtoolOpts=gate) {d=>
-      pins(d);d.porBypass.poke(false.B);d.aonClockSelect.poke(false.B);d.externalReset_n.poke(true.B)
-      val m=d.model.get;m.supplyMv.poke(0.U);m.porReference.step(3);m.lfClock.step(4)
+      pins(d);d.clockSourceSelect.poke(backup.B);d.porBypass.poke(false.B);d.aonClockSelect.poke(backup.B);d.externalReset_n.poke(true.B)
+      val m=d.model.get;val aon=if(backup) d.aonClockIn else m.lfClock
+      val selected=if(backup) d.extClockIn else d.oscIn
+      m.supplyMv.poke(0.U);m.porReference.step(3);aon.step(4)
       m.supplyMv.poke(3300.U);m.porReference.step(1002)
       var aonTicks=0;var warmAt= -1
       def tick(n: Int=1): Unit=for(_<-0 until n) {
-        d.oscIn.step(1500);m.porReference.step(31);m.lfClock.step();aonTicks+=1
+        selected.step(1500);m.porReference.step(31);aon.step();aonTicks+=1
         if(d.observe.ndmReset.peek().litToBoolean && warmAt<0) warmAt=aonTicks
       }
       tick(580);d.status.sourceStable.expect(true.B);d.observe.serviceUp.expect(true.B)
@@ -211,24 +223,26 @@ class SocClockResetSpec extends AnyFunSuite with ChiselSim with SocDebugLintConf
       ("lite-extra",Seq(0,6),"oscillator-off timer and lite-mailbox wakes"),
       ("lite-gpio",Seq(1),"oscillator-off GPIO wake"),
       ("lite-jtag",Seq(7),"oscillator-off JTAG wake"),
-      ("lite-usb",Seq(5),"oscillator-on USB resume")))
+      ("lite-usb",Seq(5),"oscillator-on USB resume"));
+      backup <- (if(imageName=="lite-gpio") Seq(false,true) else Seq(false)))
   test(if(imageName=="lite-reset") "real lite watchdog wakes the stopped oscillator and resets services" else
-      s"real performance and WFI firmware retain main state through $label") {
+      (if(backup) "T45 alternate 48 MHz: " else "") + s"real performance and WFI firmware retain main state through $label") {
     val probeSettings=Settings.defaultRaw[SocOscSleepProbe].copy(
       randomization=Randomization.random.copy(memories=false)).withLibraryPaths(Seq(Paths.get(
       "hw/vendor/ibex_ref/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_generic_clock_gating.sv").toAbsolutePath.toString))
     val boot="boot-"+imageName
     simulateRaw(new SocOscSleepProbe(boot),settings=probeSettings,firtoolOpts=gate) {d=>
-      pins(d);d.porBypass.poke(false.B);d.aonClockSelect.poke(false.B);d.externalReset_n.poke(true.B)
+      pins(d);d.clockSourceSelect.poke(backup.B);d.porBypass.poke(false.B);d.aonClockSelect.poke(false.B);d.externalReset_n.poke(true.B)
       if(imageName=="lite-usb") {d.pins.usbVbus.poke(true.B);d.pins.usbDpRx.poke(true.B)}
       val m=d.model.get;m.supplyMv.poke(0.U);m.porReference.step(3);m.lfClock.step(4)
       m.supplyMv.poke(3300.U);m.porReference.step(1002)
       def high(v: Bool)=v.peek().litToBoolean
+      val selected=if(backup) d.extClockIn else d.oscIn
       var sourceAge=0
       def tick(n: Int=1): Unit=for(_<-0 until n) {
         // Board model stops the source completely and takes two nominal AON
         // periods to restart. Firmware selects a longer four-tick delay.
-        if(high(d.oscEn)) {sourceAge+=1;if(sourceAge>2) d.oscIn.step(1500)} else sourceAge=0
+        if(high(d.oscEn)) {sourceAge+=1;if(sourceAge>2) selected.step(1500)} else sourceAge=0
         m.porReference.step(31);m.lfClock.step()
       }
       tick(580);d.status.servicesReleased.expect(true.B);d.oscEn.expect(true.B)

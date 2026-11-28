@@ -13,7 +13,7 @@ from hw.regmap.regmap import UniqueLoader, load as load_regmap
 # Independent logical-function inventory from the reviewed T20 pin contract.
 # Keeping this closed prevents a smaller/omitted interface from faking a fit.
 PIN_CONTRACT = {
-    'osc_in': (1, 'input'), 'osc_en': (1, 'output'),
+    'osc_in': (1, 'input'), 'ext_clk_in': (1, 'input'), 'clk_src_sel': (1, 'input'), 'osc_en': (1, 'output'),
     'aon_clk_in': (1, 'input'), 'aon_clk_sel': (1, 'input'), 'por_bypass': (1, 'input'),
     'uart_tx': (3, 'output'), 'uart_rx': (3, 'input'),
     'spi_sclk': (1, 'output'), 'spi_mosi': (1, 'output'),
@@ -64,9 +64,9 @@ def validate(data):
     check(isinstance(data['clocks'], dict) and data['clocks'], 'Missing clocks')
     for n, c in data['clocks'].items():
         name(n); keys(c, ('hz', 'source'))
-        expected = {'main': ('osc_in_div6', [8000000]),
+        expected = {'main': ('selected_hf_div6', [8000000]),
                     'aon': ('lf_rc_or_reset_strap', [32000]),
-                    'usb': ('osc_in', [48000000]),
+                    'usb': ('selected_hf', [48000000]),
                     'tck': ('external_test_input', [100000])}
         check(n in expected and (c['source'], c['hz']) == expected[n], 'Clock source/rate differs from D78 contract')
         check(isinstance(c['hz'], list) and c['hz'] and
@@ -297,7 +297,7 @@ def validate(data):
     check(isinstance(data['pins'], dict) and data['pins'], 'Missing pins')
     for n, p in data['pins'].items():
         name(n); keys(p, ('width', 'direction', 'clock', 'safe'), ('pad_class', 'strap'))
-        check(p.get('strap') == {'aon_clk_sel': 'reset_sampled', 'por_bypass': 'static_powered'}.get(n),
+        check(p.get('strap') == {'aon_clk_sel': 'reset_sampled', 'por_bypass': 'static_powered', 'clk_src_sel': 'static_powered'}.get(n),
               'Strap contract differs from D84')
         check(p.get('pad_class') == ('dedicated_clock' if n == 'osc_in' else None),
               'Only OSC_IN uses the dedicated clock pad')
@@ -307,7 +307,7 @@ def validate(data):
         safe = {'input': 'input', 'output': 'disabled', 'bidirectional': 'disabled', 'open_drain': 'released'}
         check(p['direction'] in safe and p['safe'] == ('high' if n == 'osc_en' else safe[p['direction']]), 'Unsafe pin default')
     keys(data['pin_budget'], ('bidirectional', 'input_only'))
-    check(data['pin_budget'] == {'bidirectional': 40, 'input_only': 12}, 'Nominal slot capacity differs')
+    check(data['pin_budget'] == {'bidirectional': 40, 'input_only': 14}, 'Nominal slot capacity differs')
     for kind, used in pin_usage(data).items():
         check(used <= data['pin_budget'][kind], f'Pin budget exceeded: {kind}')
     check(set(data['pins']) == set(PIN_CONTRACT), 'Logical pin function inventory differs')

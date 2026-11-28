@@ -20,7 +20,7 @@ module chip_core #(
     input wire [NUM_BIDIR_PADS-1:0] bidir_in,
     output wire [NUM_BIDIR_PADS-1:0] bidir_out, bidir_oe, bidir_cs,
     output wire [NUM_BIDIR_PADS-1:0] bidir_sl, bidir_ie, bidir_pu, bidir_pd,
-    inout wire [NUM_ANALOG_PADS-1:0] analog
+    input wire ext_clk_in, clk_src_sel
 );
 `ifndef USE_POWER_PINS
     wire VDD, VSS;
@@ -56,7 +56,7 @@ module chip_core #(
     DeadhorseSoc soc (
         .vdd(VDD), .vss(VSS),
 `endif
-        .oscIn(clk), .oscEn(requested_data[0]),
+        .oscIn(clk), .extClockIn(ext_clk_in), .clockSourceSelect(clk_src_sel), .oscEn(requested_data[0]),
         .aonClockIn(input_in[0]), .aonClockSelect(input_in[1]),
         .porBypass(input_in[2]), .externalReset_n(rst_n),
         .pins_aonExtraIn(sampled[39:37]),

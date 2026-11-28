@@ -51,7 +51,8 @@ The exact indexed assignment is in
 
 ### Clock and reset sequence
 
-OSC_IN is dedicated48MHz CMOS, feeding USB and registered50%-duty divide-by-six
+The D114 static board strap selects OSC_IN (low) or EXT_CLK_IN (high).
+The selected 48 MHz CMOS clock feeds USB and the registered 50%-duty divide-by-six
 for main8MHz through the shared ICG. OSC_EN is AON-controlled, high on reset,
 with board pull-up. AON runs only from nominal32kHz LF RC or reset-selected
 AON_CLK_IN. AON_CLK_SEL is sampled under reset; POR_BYPASS is a static powered
@@ -226,7 +227,8 @@ and ADC-only tests were removed in the separately authorized retirement change.
 
 ## PLAN04 clock/reset implementation contract (acceptance pending)
 
-OSC_IN is the dedicated 48 MHz clock pad and clocks USB directly. A registered
+OSC_IN is the dedicated primary clock pad. Under D114 the common mux output
+clocks USB, the source-domain reset logic and the oscillator qualifier. A registered
 /6 divider with equal high/low phases supplies main at 8 MHz through the shared
 ICG. The timing flow must declare a generated clock, retaining all existing
 main/USB CDC. OSC_EN is an AON-controlled output with reset value one and a
@@ -237,7 +239,7 @@ the supply-reset authority. D84 makes it a static board strap with default low,
 fixed from power application until removal. It directly selects reset without
 depending on initialized state. Watchdog/debug containment is preserved.
 
-The production `DeadhorseSoc` boundary supplies OSC_IN, OSC_EN, AON_CLK_IN,
+The production `DeadhorseSoc` boundary supplies OSC_IN, EXT_CLK_IN, CLK_SRC_SEL, OSC_EN, AON_CLK_IN,
 AON_CLK_SEL, static POR_BYPASS and external reset, the existing peripheral/JTAG
 pad functions, and analog power pins. `SocExternalClockTest` preserves the
 complete digital assembly with independently driven clocks/resets solely for
@@ -507,12 +509,22 @@ must quiesce sources when a truncated pulse is unacceptable. Serial, recovery,
 QSPI, USB and dedicated JTAG/external-clock/reset logical groups retain their
 contracts. The implemented T32 TAP drives JTAG TDO and its output enable.
 
-Estimated simultaneous digital demand after PLAN04 is 39 output-capable and 12
-input-only pads: D74's 38/9 plus OSC_EN (1 output) and the three fallback/strap
-inputs. OSC_IN reuses the dedicated clock pad. Nominal slot capacities remain
-40/12; dedicated clock/reset/analog are separate. This is allocation arithmetic,
-not measured pad-ring fit or USB electrical qualification. Scan sharing and
-final physical assignment remain open.
+The D114 map allocates 40 output-capable and 14 input-only sites in addition
+to the dedicated clock and reset pads. The template retains its historical
+`analog_PAD` port name for the two north bond positions. Each now has a
+digital receiver. PU and PD are tied low at both receivers.
+
+| Board signal | Slot side and site | Package port | Cell and output | Socket → SoC | Mux connection |
+| --- | --- | --- | --- | --- | --- |
+| OSC_IN | south, clk_pad | clk_PAD | in_s.Y | clk → oscIn | primary |
+| EXT_CLK_IN | north, analog[0].pad | analog_PAD[0] | in_s.Y | ext_clk_in → extClockIn | backup |
+| CLK_SRC_SEL | north, analog[1].pad | analog_PAD[1] | in_c.Y | clk_src_sel → clockSourceSelect | select |
+
+Set the board strap with power off and hold it throughout operation. A board
+pull-down selects OSC_IN by default. Both clock sources must meet the existing
+USB frequency/duty/jitter contract. The board supplies the selected oscillator
+when OSC_EN is high, permits standby when low, and prevents either input
+from driving an unpowered chip. JTAG TCK is independent.
 
 Focused tests use independent bus/pin/architectural oracles and real faults.
 The minimal I0 QEMU fixture preserves its declared relocated address map,

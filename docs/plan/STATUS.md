@@ -124,6 +124,7 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | [x] | D111 | Compact LF/POR physical implementation | User-approved2026-11-25; extends T43 to implement missing physical macros, seek practical minimum area, finish checks and merge to main; no contract or qualification waiver |
 | [x] | D112 | T38 basic layout/fit before T37 | User-approved 2026-11-26; follow-up narrows this run to basic placed fit and already-completed CTS. Routing, DRC, production-GDS qualification and aggregate CI deferred; no limit or signoff waiver |
 | [x] | D113 | Reset physical contract and distribution | User-approved 2026-11-27; T44 pauses T37, preserves cohorts/core/FPU/interface behavior, qualifies resetless payload and local release distribution; six AON event inputs separately listed with all checks retained; baseline/final fast CI and zero class-C/reset-electrical failures required. T37 measures the tester release wait on its scan-inserted chip |
+| [x] | D114 | Alternate high-frequency clock and board strap | User-approved 2026-11-28. Reuse north sites 0/1, power-off selection and OSC_EN for the selected oscillator. T45 implementation and qualification tracked separately |
 
 ## Tasks
 
@@ -184,7 +185,7 @@ changes before T38 acceptance. No integration-stage exit is claimed.
 | [x] | T42 | [Lite boot-transfer latency](tasks/T42-lite-boot-transfer.md) | Codex | D104/D108; PLAN05; T41 | [Report](tasks/reports/T42.md): independently accepted scoped completion. Maximum measured20,051,604quanta, estimated208.870875ms/250ms with full readback/no bypass; D104 closed.18 relevant Scala cases,20 wire positives/1 ROM fault,2 load cases,2 unbounded local assertions/3 faults pass. Main67.515236ns/75; estimated headroom1.569452635mm2. Inherited composition/physical debt remains; no aggregate CI |
 | [x] | T43 | [wafer.space template and PDK](tasks/T43-wafer-space-physical-base.md) | Codex | D105/D109/D110/D111; current production; prerequisite for T38 | [Report](tasks/reports/T43.md): independent review approves scoped acceptance. Matched PDK area/timing, pad binding/boot/reset, full template baseline and actual20SRAM+LF/POR floorplan/padring/connected PDN pass. Combined analog footprint measured0.2149688024mm2; estimated headroom1.6044838321mm2. Analog electrical qualification and full T38 signoff remain open. No aggregate CI |
 | [!] | T44 | [Reset timing and distribution](tasks/T44-reset-distribution.md) | Codex | D113, T38 cts02 | [Report](tasks/reports/T44.md). Compact post-CTS logic 5.131315 mm² exceeds 5.113576 mm². Worst USB reset recovery −0.804544 ns SS. Worst main BIST removal −0.247452 ns SS and −0.409278 ns FF. 44 SS reset slew failures. Both AON selections agree. Frozen fast CI failed on USB data timing. The seeded RTL campaign passed. T37 remains paused and owns the scan tester wait measurement |
-| [ ] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | unassigned | D78, T43 pad inventory | Planning only. Two-pad feasibility and board strap contract precede RTL |
+| [x] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | Codex | D78/D114, T43 pad inventory | [Report](tasks/reports/T45.md). Both pad-selected sources passed UART boot, GPIO echo, USB descriptor, stopped-clock loss of VBUS, retained wake and warm reset. Matched SS/FF post-CTS screens found zero new failing endpoints in both AON modes. Routed margin and board electrical validation remain with physical bring-up. Scoped checks only |
 | [ ] | T46 | [End-to-end GPIO and USB tests at the chip pads](tasks/T46-chip-pad-end-to-end.md) | unassigned | T19/T36/T43 fixtures | Primary-clock UART recovery, firmware GPIO echo and USB descriptor. T45 owns two-source replay |
 | [-] | S2 | Interconnect study | n/a | n/a | Withdrawn by D43 |
 | [x] | S3 | [Memory](tasks/S-spikes.md#s3-memory) | Codex | T02, T07, T08 | [Report](tasks/reports/S3.md): representative allocations/model checks and independent review pass; fast 29/29 with inherited T14 deferrals, full not run |
@@ -300,6 +301,12 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-11-28: T45 completed under the scoped policy. Both sources worked through the package pins. Replacing the first CTS buffer with the source mux recovered a new VBUS hold failure. Board/routed qualification and pre-existing T44/T37 issues remain open.
+
+- 2026-11-28: User approved D114. Both north bond sites are allocated to the alternate clock and strap. The primary default and independent AON clock selection are retained.
+
+- 2026-11-28: Started T45 on main. The locked slot permits signal-cell type changes at its existing bond positions. Proposed north analog sites 0 and 1 for the alternate clock and static select.
 
 - 2026-11-28: Created T46 to own the end-to-end package-pad tests on the existing chip. T45 consumes the same suite when the backup clock is available.
 

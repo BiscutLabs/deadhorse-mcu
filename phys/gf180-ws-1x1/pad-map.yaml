@@ -8,7 +8,6 @@ dedicated:
   rst_n_pad: {function: reset_n, side: south, cell: gf180mcu_fd_io__in_c}
 input_cell: gf180mcu_fd_io__in_c
 bidir_cell: gf180mcu_fd_io__bi_24t
-analog_cell: gf180mcu_fd_io__asig_5p0
 # index, side, production function, lane
 inputs:
   - [0, west, aon_clk_in, 0]
@@ -64,9 +63,9 @@ bidir:
   - [37, north, aon_extra, 0]
   - [38, north, aon_extra, 1]
   - [39, north, aon_extra, 2]
-analog:
-  - [0, north, unassigned]
-  - [1, north, unassigned]
+north_clock_inputs:
+  - [0, north, ext_clk_in, gf180mcu_fd_io__in_s]
+  - [1, north, clk_src_sel, gf180mcu_fd_io__in_c]
 aliases:
   boot_mode: gpio1
   aon_gpio: [gpio0, gpio1, gpio2, aon_extra0, aon_extra1, aon_extra2]

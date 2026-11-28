@@ -119,7 +119,9 @@ all asynchronous crossings instantiate the same reviewed CDC implementation.
 
 Under D78, AON uses the on-die nominal 32 kHz LF RC oscillator. AON_CLK_SEL
 selects fallback AON_CLK_IN while reset is held; selection is fixed after
-release. External 48 MHz CMOS OSC_IN directly clocks USB; a registered
+release. D114 selects the external 48 MHz CMOS source at power-up. A low
+CLK_SRC_SEL takes OSC_IN and a high strap takes EXT_CLK_IN. The selected
+clock drives USB directly and a registered
 divide-by-six supplies main at 8 MHz. There is no internal HF oscillator or
 AON fast-service mode in this tapeout. Existing shared CDC remains even between
 related main and USB clocks. OSC_EN controls external oscillator standby and

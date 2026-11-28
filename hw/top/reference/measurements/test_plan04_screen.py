@@ -1,11 +1,24 @@
 """Negative controls on clock/constraint data, never RTL source text."""
 import copy
 import unittest
-from hw.top.reference.measurements.plan04_screen import class_limit,clock_manifest,audit_clock_envelope,physical_diagnostics
+from hw.top.reference.measurements.plan04_screen import class_limit,clock_manifest,audit_clock_envelope,physical_diagnostics,source_mux
 from hw.top.reference.measurements.plan04_usb_binding import drop_unused_input
 
 
 class Plan04TimingTests(unittest.TestCase):
+    def test_hf_mux_has_correct_polarity_and_no_raw_clock_bypass(self):
+        m = dict(ports={n:dict(bits=[i]) for i,n in enumerate(('oscIn','extClockIn','clockSourceSelect'),2)},
+                 cells={'select':dict(type='gf180mcu_fd_sc_mcu7t5v0__mux2_1',
+                                      connections=dict(I0=[2],I1=[3],S=[4],Z=[5]))})
+        self.assertEqual(source_mux(m),'select')
+        swapped = copy.deepcopy(m)
+        swapped['cells']['select']['connections'].update(I0=[3],I1=[2])
+        with self.assertRaisesRegex(ValueError,'miswired'):
+            source_mux(swapped)
+        m['cells']['counter'] = dict(type='counter',connections=dict(CLK=[2]))
+        with self.assertRaisesRegex(ValueError,'bypasses'):
+            source_mux(m)
+
     def test_unused_counter_input_cannot_hide_logic_or_output_dependency(self):
         unused={'ports':{'oscillatorOn':{'direction':'input','bits':[2]}},'cells':{}}
         clean=copy.deepcopy(unused);drop_unused_input(clean,'oscillatorOn')

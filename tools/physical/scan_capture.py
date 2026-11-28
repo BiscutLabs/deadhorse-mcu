@@ -127,6 +127,8 @@ class Capture:
         fixed={'aonClockIn':0,'aonClockSelect':1,'porBypass':1,'externalReset_n':1,
             'pins_inactive_jtagTck':0,'pins_inactive_jtagTms':1,'pins_inactive_jtagTdi':1,
             'pins_uartRx_1':1,'pins_uartRx_2':0,'oscIn':0}
+        if 'clockSourceSelect' in core['ports']:
+            fixed.update(clockSourceSelect=0, extClockIn=0)
         for port,value in fixed.items():
             bits=core['ports'][port]['bits']
             if len(bits)!=1:raise ValueError('Non-scalar fixture input')
