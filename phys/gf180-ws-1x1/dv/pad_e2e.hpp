@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <iostream>
+#include <iomanip>
 #include <stdexcept>
 #include <vector>
 
@@ -129,7 +130,7 @@ private:
 } // namespace pad_e2e
 
 template<class Board, class Tick>
-void runPadApplication(Board& board, Tick& tick, unsigned selection) {
+void runPadApplication(Board& board, Tick& tick, unsigned selection, unsigned epoch) {
     using namespace pad_e2e;
     Host<Board, Tick> host(board, tick);
     unsigned remaining = 96000000; // Same tester deadline as the pad recovery peer.
@@ -145,6 +146,7 @@ void runPadApplication(Board& board, Tick& tick, unsigned selection) {
     checkDirections();
     board.external_enable |= gpio0;
     for (unsigned level : {1, 0, 0, 1, 1, 0, 1}) {
+        board.gpio_bias = !level;  // A released echo output would resolve to the wrong level.
         board.external_data = level ? (board.external_data | gpio0) : (board.external_data & ~gpio0);
         for (unsigned elapsed = 0; elapsed < 3072; ++elapsed) {
             tick();
@@ -155,6 +157,8 @@ void runPadApplication(Board& board, Tick& tick, unsigned selection) {
             checkDirections();
             require(bool(board.observed & gpio2) == bool(level), "GPIO0 to GPIO2 pad echo mismatch");
         }
+        std::cout << "WIRE epoch=" << epoch << " gpio0=" << bool(board.observed & gpio0)
+                  << " gpio2=" << bool(board.observed & gpio2) << "\n";
     }
     // 10 ms full-speed bus reset, then release the bus to the board pulls.
     host.line(0, 960000);
@@ -166,12 +170,17 @@ void runPadApplication(Board& board, Tick& tick, unsigned selection) {
     for (auto pid : {11, 3, 11}) {
         host.token(9);
         auto bytes = host.receive(pid);
+        require(bytes.size() == (descriptor.size() == 16 ? 2 : 8), "USB descriptor packet length");
         descriptor.insert(descriptor.end(), bytes.begin(), bytes.end());
         host.idle(2); host.packet(2); host.idle(4);
     }
+    std::cout << "WIRE epoch=" << epoch << " descriptor=";
+    for (auto byte : descriptor) std::cout << std::hex << std::setw(2) << std::setfill('0') << unsigned(byte);
+    std::cout << std::dec << " crc16=valid\n";
     require(descriptor == Bytes({18,1,0,2,2,0,0,8,0,0,0,0,0x10,1,0,0,0,1}),
             "USB device descriptor mismatch");
     host.token(1); host.idle(2); host.data(11, {}); host.receive(2);
+    std::cout << "WIRE epoch=" << epoch << " status=ACK\n";
     // Start another SETUP so unplug occurs while the device is driving K.
     host.idle(4); host.token(13); host.idle(2);
     host.data(3, {0x80, 6, 0, 1, 0, 0, 18, 0});

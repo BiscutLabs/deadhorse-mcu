@@ -9,7 +9,10 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
  p=argparse.ArgumentParser();p.add_argument('--chip',required=True);p.add_argument('--output',required=True)
  p.add_argument('--application-flash',type=pathlib.Path,help='Run normal boot with this built NOR image and the package GPIO/USB host')
+ p.add_argument('--package-suite',action='store_true',help='Include T46 UART and producer fault controls in the application run')
+ p.add_argument('--primary-only',action='store_true',help='Limit the application replay to the production primary clock')
  a=p.parse_args()
+ if (a.package_suite or a.primary_only) and not a.application_flash:p.error('Application image required')
  flash=None
  if a.application_flash:
   flash=(ROOT/a.application_flash).resolve();flash.relative_to(ROOT/'build')
@@ -40,9 +43,11 @@ def main():
  for directory in ('build/t20/map','build/t20/i1','build/t21/gpio','build/t21/timers','build/t21/aon_timer','build/t23/dma','build/t24/pinmux','build/t26/watchdog','build/t28/boot_control','build/t30/qspi','build/plan05/aon_spi','build/plan05/aon_gpio'):
   for q in (ROOT/directory).rglob('*.json'):sources_before[q.relative_to(ROOT).as_posix()]=sha(q)
  receipt['emission_source_sha256']=sources_before
- run([sys.executable,'tools/sbt.py',f'hw/Test/runMain deadhorse.top.EmitPadModel {emit.relative_to(ROOT).as_posix()}'],'emit')
+ descriptor_fault=out/'descriptor-fault'
+ fault_arg=' '+descriptor_fault.relative_to(ROOT).as_posix() if a.package_suite else ''
+ run([sys.executable,'tools/sbt.py',f'hw/Test/runMain deadhorse.top.EmitPadModel {emit.relative_to(ROOT).as_posix()}{fault_arg}'],'emit')
  wrapper=out/'PadBootTest.sv';wrapper.write_text('''`timescale 1ns/1ps
-module PadBootTest(input clk,backup,select_backup,wall_clock,reset_n,model_lfClock,model_porReference,
+module PadBootTest(input clk,backup,select_backup,wall_clock,reset_n,model_lfClock,model_porReference,gpio_bias,
  input [11:0] model_supplyMv,inputs,
  input [39:0] external_data,external_enable,output [39:0] observed,
  output [39:0] drive,output selected_clock,output [6:0] status);
@@ -50,7 +55,7 @@ module PadBootTest(input clk,backup,select_backup,wall_clock,reset_n,model_lfClo
  tri [39:0] pads;wire [1:0] analog={select_backup,backup};
 `ifdef T45_APPLICATION
  // USB full-speed board attach and host pulldowns. External USB drive is strong.
- assign (weak1, weak0) pads = {4'bzzzz, 1'b0, pads[36], {34{1'bz}}};
+ assign (weak1, weak0) pads = {4'bzzzz, 1'b0, pads[36], {30{1'bz}}, gpio_bias, 1'bz, gpio_bias, 1'bz};
 `endif
  assign selected_clock=dut.i_chip_core.soc.selectedSourceClock;
  for(genvar i=0;i<40;i=i+1) begin assign pads[i]=external_enable[i]?external_data[i]:1'bz;end
@@ -103,17 +108,47 @@ endmodule
    hf,aon,bypass,other,scenario=case
    label=f'{scenario}-hf{hf}-aon{aon}-bypass{bypass}-{other}'
    response=out/(label+'.reply')
-   run([out/'obj/VPadBootTest',host,response,aon,bypass,hf,other,scenario,*([flash] if flash else [])],label)
+   run([out/'obj/VPadBootTest',host,response,aon,bypass,hf,other,scenario,*([flash] if scenario=='application' else [])],label)
    if scenario=='recovery':
-    for epoch in (0,1):assert replies(pathlib.Path(str(response)+str(epoch)).read_bytes())==expected
-    receipt['cases'][label]='Exact UART discovery reply at initial and cold-reset boot'
+    frames=[pathlib.Path(str(response)+str(epoch)).read_bytes() for epoch in (0,1)]
+    for frame in frames:assert replies(frame)==expected
+    receipt['cases'][label]=dict(request_hex=host.read_bytes().hex(),observed_frames=[f.hex() for f in frames],
+      expected=dict(op=5,seq=1,address=0,payload_hex=expected[0]['payload'].hex()))
+   elif scenario=='application':
+    receipt['cases'][label]=[line for line in (out/(label+'.log')).read_text().splitlines() if line.startswith('WIRE ')]
    else:receipt['cases'][label]=(out/(label+'.log')).read_text().splitlines()[-1]
-  if flash:cases=[(hf,hf,hf,'low','application') for hf in (0,1)]
+  if flash:
+   cases=[(hf,hf,hf,'low','application') for hf in ((0,) if a.primary_only else (0,1))]
+   if a.package_suite:cases.extend((0,aon,aon,'low','recovery') for aon in (0,1))
   else:
    cases=[(hf,(index+hf)%2,(index+hf)%2,other,'recovery') for hf in (0,1)
           for index,other in enumerate(('low','high','toggle'))]
    cases.extend((hf,hf,hf,'toggle',missing) for hf in (0,1) for missing in ('missing-low','missing-high'))
-  with ThreadPoolExecutor(max_workers=4) as workers:list(workers.map(execute,cases))
+  def test_fault(kind,original,replacement,message):
+   directory='obj-'+kind
+   compile_model(directory,[replacement if f==original else f for f in sources])
+   run([out/directory/'VPadBootTest',host,out/(kind+'.reply'),0,0,0,'low','application',flash],
+       kind,expected_failure=message)
+   lines=(out/(kind+'.log')).read_text().splitlines()
+   receipt['cases'][kind]=dict(required_failure=message,wire=[s for s in lines if s.startswith('WIRE ')],
+     original_sha256=sha(original),mutant_sha256=sha(replacement))
+   if kind=='descriptor-fault':
+    # One VID byte differs; all three packets reached the independent CRC checker.
+    if 'WIRE epoch=0 descriptor=120100020200000801000000100100000001 crc16=valid' not in lines:
+     raise ValueError('Descriptor control did not produce the isolated on-wire corruption')
+  with ThreadPoolExecutor(max_workers=4) as workers:
+   jobs=[workers.submit(execute,case) for case in cases]
+   if a.package_suite:
+    socket=chip/'src/chip_core.sv'
+    mutant=out/'gpio-fault'/socket.name;mutant.parent.mkdir()
+    original='.pins_inactive_gpioIn(sampled[3:1])'
+    wrong='.pins_inactive_gpioIn({sampled[3:2], sampled[2]})'
+    content=socket.read_text()
+    if content.count(original)!=1:raise ValueError('Ambiguous GPIO adapter mutation')
+    mutant.write_text(content.replace(original,wrong))
+    jobs.append(workers.submit(test_fault,'gpio-fault',socket,mutant,'GPIO0 to GPIO2 pad echo mismatch'))
+    jobs.append(workers.submit(test_fault,'descriptor-fault',emit/'UsbControl.sv',descriptor_fault/'UsbControl.sv','USB device descriptor mismatch'))
+   for job in jobs:job.result()
   if not flash:
    # Swap the actual PAD terminals on the authenticated receiver instances.
    top=chip/'src/chip_top.sv'; mutant=out/'fault'/top.name;mutant.parent.mkdir()

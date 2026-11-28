@@ -30,7 +30,7 @@ int main(int argc,char**argv) {
    if(flash.empty())throw std::runtime_error("Empty application flash");
   }else flash.assign(1<<20,255);
   VerilatedContext context;VPadBootTest d(&context);Nor nor(std::move(flash));
-  d.wall_clock=0;d.select_backup=backup;d.reset_n=0;d.model_lfClock=0;d.model_porReference=0;d.model_supplyMv=0;
+  d.wall_clock=0;d.gpio_bias=0;d.select_backup=backup;d.reset_n=0;d.model_lfClock=0;d.model_porReference=0;d.model_supplyMv=0;
   d.inputs=(1<<4)|(7<<6)|(1<<9)|(std::stoi(argv[3])<<1)|(std::stoi(argv[4])<<2);
   d.external_enable=UINT64_C(0x00fe)|(UINT64_C(3)<<16)|(UINT64_C(1)<<20)|(UINT64_C(3)<<34)|(UINT64_C(7)<<37);
   d.external_data=(UINT64_C(1)<<2)|(UINT64_C(3)<<16)|(UINT64_C(1)<<20);
@@ -108,7 +108,18 @@ int main(int argc,char**argv) {
   d.eval();
   while(d.eventsPending()&&d.nextTimeSlot()<=20000){context.time(d.nextTimeSlot());d.eval();}
   context.time(20000);d.eval();
-  d.model_supplyMv=3300;wait(100000);d.reset_n=1;
+  auto checkReleasedGpios=[&](unsigned epoch) {
+   const uint64_t pins=(UINT64_C(1)<<1)|(UINT64_C(1)<<3);
+   if(d.external_enable & pins)throw std::runtime_error("Tester still drives GPIO under reset");
+   for(unsigned level : {0,1,0}) {
+    d.gpio_bias=level; wait(12);
+    if((d.observed & pins)!=(level?pins:0))throw std::runtime_error("GPIO pads did not follow reset bias");
+   }
+   std::cout<<"WIRE epoch="<<epoch<<" reset_gpio_bias=010 observed=010\n";
+  };
+  d.model_supplyMv=3300;wait(100000);
+  if(application)checkReleasedGpios(0);
+  d.reset_n=1;
   monitor=true;savedRoot=d.selected_clock;
   if(missing) {
    wait(15000000); // 156.255 ms, beyond the default startup deadline of 4096 AON ticks.
@@ -117,8 +128,19 @@ int main(int argc,char**argv) {
   }
 #ifdef T45_PAD_APPLICATION
   if(application) {
-   runPadApplication(d,tick,unsigned(backup));
-   if(dividerEdges<25)throw std::runtime_error("No qualified /6 measurement during application");
+   for(unsigned epoch=0;epoch<2;epoch++) {
+    runPadApplication(d,tick,unsigned(backup),epoch);
+    if(dividerEdges<25)throw std::runtime_error("No qualified /6 measurement during application");
+    if(epoch==0) {
+     monitor=false;dividerEdges=0;lastMain=0;
+     d.external_enable &= ~(UINT64_C(1)<<1);
+     d.reset_n=0;
+     if(!std::stoi(argv[4]))d.model_supplyMv=0;
+     wait(100000);d.inputs|=1<<11;d.model_supplyMv=3300;wait(100000);
+     checkReleasedGpios(1);
+     d.reset_n=1;monitor=true;savedRoot=d.selected_clock;
+    }
+   }
    d.final();std::cout<<"PASS normal boot package application source="<<backup<<"\n";return 0;
   }
 #endif

@@ -98,5 +98,51 @@ and a complete USB device-descriptor transfer with each oscillator selected.
 The board drives the clock, select and reset pads and observes the GPIO, UART
 and USB pins. Both commands write their receipts under the requested output.
 
+### Reproduce the T46 primary-clock baseline
+
+From a clean checkout build the pinned image with `python tools/env/run.py build`.
+The following preparation commands use the pinned Linux environment, with the
+repository as the working directory. For a single command, prefix it with
+`python tools/env/run.py --network bridge run --`. Network access is needed
+for uncached template, PDK and Scala dependencies.
+
+```sh
+python hw/vendor/riscv_dbg/prepare.py
+python hw/vendor/usb/prepare.py
+python dv/soc/prepare_production.py
+mkdir -p build/t46 build/t43/pdk-candidate
+git clone --no-checkout https://github.com/wafer-space/gf180mcu-project-template build/t46/upstream
+git -C build/t46/upstream checkout --detach "$(python -c 'import json; print(json.load(open("phys/gf180-ws-1x1/template.lock.json"))["revision"])')"
+python - <<'PY'
+import hashlib, json, subprocess
+from pathlib import Path
+archive = Path("build/t43/pdk-candidate/gf180mcu_fd_io.tar.zst")
+pin = json.loads(Path("phys/gf180-ws-1x1/pdk-lock.json").read_text())["archives"][archive.name]
+if not archive.exists():
+    subprocess.run(["curl", "-fL", "--retry", "2", "-o", str(archive), pin["url"]], check=True)
+if hashlib.sha256(archive.read_bytes()).hexdigest() != pin["sha256"]:
+    raise ValueError("FD_IO archive does not match the pinned PDK")
+model = "gf180mcuD/libs.ref/gf180mcu_fd_io/verilog/gf180mcu_fd_io.v"
+subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(archive.parent), model], check=True)
+PY
+python phys/gf180-ws-1x1/prepare_chip.py --source build/t46/upstream --simulation --output build/t46/chip
+```
+
+Run the suite from the host with a fresh output directory:
+
+```sh
+python tools/env/run.py --network bridge run -- env COURSIER_CACHE=/work/build/env/cache/coursier python phys/gf180-ws-1x1/dv/pad_e2e.py --chip build/t46/chip --output build/t46/final-primary --primary-only
+```
+
+The suite checks the pad map and pad cell, runs ROM recovery with the
+GPIO1 strap high and boots the GPIO/USB flash bundle with the strap low.
+It repeats the application after cold restart and tests the GPIO and USB
+faults in separate binaries. Omit `--primary-only` to replay the positive
+application on the backup clock as well. The top-level `result.json`
+links the child receipts by hash. `simulation/result.json` records the UART
+frames and the GPIO/USB wire observations for each epoch. An existing
+simulation can be checked again using `dv/verify_pad_observations.py` with
+the simulation directory and the same clock selection.
+
 See the [pad-readback proposal](../../docs/spec/t43-pad-readback-decision.md)
 and [T43 report](../../docs/plan/tasks/reports/T43.md) for remaining work.
