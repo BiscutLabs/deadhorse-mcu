@@ -9,6 +9,9 @@
 #ifdef T45_PAD_APPLICATION
 #include "pad_e2e.hpp"
 #endif
+#ifdef PAD_LITE_CHALLENGE
+#include "pad_challenge.hpp"
+#endif
 
 int main(int argc,char**argv) {
  try {
@@ -47,9 +50,15 @@ int main(int argc,char**argv) {
   bool monitor=false,savedRoot=false,mainLevel=false;
   unsigned rootChanges=0,dividerEdges=0;
   uint64_t lastMain=0;
+#ifdef PAD_LITE_CHALLENGE
+  PackageFlashReads imageReads;
+#endif
   auto evaluate=[&](){
    d.eval();
    // Independent flash peer sees only physical serial pins and output enables.
+#ifdef PAD_LITE_CHALLENGE
+   imageReads.observe((d.observed>>23)&1,nor);
+#endif
    unsigned value=nor.update((d.observed>>23)&1,(d.observed>>18)&1,(d.observed>>19)&15,(d.drive>>19)&15);
    d.external_data=(d.external_data&~(UINT64_C(1)<<20))|(uint64_t(value&2)<<19);d.eval();
    if(monitor && bool(d.selected_clock)!=savedRoot)++rootChanges;
@@ -128,6 +137,18 @@ int main(int argc,char**argv) {
   }
 #ifdef T45_PAD_APPLICATION
   if(application) {
+#ifdef PAD_LITE_CHALLENGE
+   try {
+    challengePackage(d,tick,backup);
+   } catch (...) {
+    imageReads.requireBothImages();
+    throw;
+   }
+   imageReads.requireBothImages();
+   d.final();
+   std::cout<<"PACKAGE CHALLENGE PASS echo=1001101 both_images_read source="<<backup<<"\n";
+   return 0;
+#else
    for(unsigned epoch=0;epoch<2;epoch++) {
     runPadApplication(d,tick,unsigned(backup),epoch);
     if(dividerEdges<25)throw std::runtime_error("No qualified /6 measurement during application");
@@ -142,6 +163,7 @@ int main(int argc,char**argv) {
     }
    }
    d.final();std::cout<<"PASS normal boot package application source="<<backup<<"\n";return 0;
+#endif
   }
 #endif
   for(unsigned epoch=0;epoch<2;epoch++) {

@@ -146,3 +146,23 @@ the simulation directory and the same clock selection.
 
 See the [pad-readback proposal](../../docs/spec/t43-pad-readback-decision.md)
 and [T43 report](../../docs/plan/tasks/reports/T43.md) for remaining work.
+
+### Paired-image boot challenge
+
+After building the T46 simulation above, the following command reuses its
+hash-verified Verilated package model and the existing NOR peer. It builds
+the performance and lite firmware and relinks the test host.
+
+```sh
+python tools/env/run.py run -- python3 phys/gf180-ws-1x1/dv/pad_challenge.py --output build/plan06/pad-challenge --workers 5
+```
+
+On both primary and backup clock boot, the board sends a nonce through GPIO.
+Performance firmware passes the nonce over the mailbox to lite. Lite returns
+a rotated nonce combined with a word unique to its loaded image. The board
+observes the reply through the pads and checks that the serial NOR supplied
+every byte of both images. Three controls substitute the other clock
+fixture's lite image or flip one instruction bit, retaining valid boot CRCs.
+Each must fetch both images and fail specifically on its returned value.
+The receipt reports functional package behavior. Routed-netlist SDF checks
+require a completed route and an independently qualified timing simulator.
