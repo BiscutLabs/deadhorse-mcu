@@ -28,7 +28,7 @@ def accept_child(returncode, detail):
     return deferred
 
 
-def run(output):
+def run(output, design_regression=False):
     output=Path(output).resolve();output.relative_to(ROOT/'build')
     if output.exists() and any(output.iterdir()):raise ValueError('Use fresh output; retain old receipts')
     output.mkdir(parents=True,exist_ok=True)
@@ -52,6 +52,7 @@ def run(output):
             return detail
         if process.returncode:raise RuntimeError(name+' failed; see '+row['log'])
     try:
+        if design_regression:receipt['scope']='design_regression'
         command('runner-tests',[sys.executable,'-m','unittest','discover','-s','hw/ip/i2c_host','-p','test_*.py','-v'])
         command('regmap',[sys.executable,'hw/regmap/regmap.py','hw/ip/i2c_host/i2c_host.regmap.yaml','--out',output/'regmap'])
         command('simulation',[sys.executable,'tools/sbt.py','hw/testOnly deadhorse.i2c_host.*'])
@@ -63,7 +64,7 @@ def run(output):
             for source in sources:args+=['--source',source]
             receipt['timing'][name]=command('timing-'+name,args,output/name/'result.json')
         receipt['formal']=command('formal',[sys.executable,'hw/ip/i2c_host/formal/check.py','--json',output/'regmap/i2c_host_regs.json',
-            '--output',output/'formal'],output/'formal/result.json')
+            '--output',output/'formal',*(['--design-regression'] if design_regression else [])],output/'formal/result.json')
         receipt['qualification_limits'].extend(receipt['formal'].get('qualification_limits',[]))
         if inputs()!=before:raise RuntimeError('Inputs changed during I2C acceptance')
         receipt['status']='pass_with_deferrals' if receipt['deferred'] else 'pass'
@@ -77,4 +78,5 @@ def run(output):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',required=True)
-    a=p.parse_args();sys.exit(0 if run(ROOT/a.output)['status'] in ('pass','pass_with_deferrals') else 1)
+    p.add_argument('--design-regression',action='store_true')
+    a=p.parse_args();sys.exit(0 if run(ROOT/a.output,a.design_regression)['status'] in ('pass','pass_with_deferrals') else 1)

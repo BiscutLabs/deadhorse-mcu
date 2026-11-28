@@ -191,7 +191,7 @@ changes before T38 acceptance. No integration-stage exit is claimed.
 | [x] | T44 | [Reset timing and distribution](tasks/T44-reset-distribution.md) | Codex | D113/D115 | [Amended closeout](tasks/reports/T44.md#amended-closeout). Compact area accepted. Remaining non-USB class C, audit and electrical checks transfer to PLAN06. USB timing stays deferred. |
 | [x] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | Codex | D78/D114, T43 pad inventory | [Report](tasks/reports/T45.md). Both pad-selected sources passed UART boot, GPIO echo, USB descriptor, stopped-clock loss of VBUS, retained wake and warm reset. Matched SS/FF post-CTS screens found zero new failing endpoints in both AON modes. Routed margin and board electrical validation remain with physical bring-up. Scoped checks only |
 | [x] | T46 | [End-to-end GPIO and USB tests at the chip pads](tasks/T46-chip-pad-end-to-end.md) | Codex | T19/T36/T43 fixtures | [Report](tasks/reports/T46.md). Primary-clock UART recovery, GPIO echo and USB descriptor passed through the package pads after boot and restart. Independent replay and both fault controls passed. |
-| [~] | PLAN06 | [Batched physical qualification](tasks/PLAN06-batched-physical.md) | Codex | D115–D118, production mapping after T45 | Round 0 fast design CI running with ordinary block mappings. Dedicated strap modes and boot-sampler-only case approved. Whole-chip flow budget unused. |
+| [~] | PLAN06 | [Batched physical qualification](tasks/PLAN06-batched-physical.md) | Codex | D115–D118, production mapping after T45 | [Round 0](tasks/reports/PLAN06-round0.md) passed fast design CI with 12 named deferrals. [Round 1](tasks/reports/PLAN06-round1.md) verified GPIO containment and exact production emission. First physical traversal started; routed acceptance open. |
 | [-] | S2 | Interconnect study | n/a | n/a | Withdrawn by D43 |
 | [x] | S3 | [Memory](tasks/S-spikes.md#s3-memory) | Codex | T02, T07, T08 | [Report](tasks/reports/S3.md): representative allocations/model checks and independent review pass; fast 29/29 with inherited T14 deferrals, full not run |
 | [ ] | S4 | [Latency/test](tasks/S-spikes.md#s4-latency-and-test-access) | unassigned | S1, T08, T09 | |
@@ -307,6 +307,7 @@ production verification debt. T31 is withdrawn rather than deferred work.
 
 ## Log
 
+- 2026-11-28: PLAN06 completed Rounds 0 and 1. Fast03 passed 32 steps in 1,294.650 s, with all 12 prior deferrals visible. The full archive report lists 440 issues. Every production HDL file matched the saved mapping. Round 2 started on the distributed production map.
 - 2026-11-28: D117 approves mode-specific strap qualification preserving runtime GPIO1. D118 authorizes ordinary fast-CI block mappings during Round 0. The frozen regression is recorded under `build/plan06/fast01`.
 
 - 2026-11-28: Started PLAN06 Round 0. D115 closes T44 under amended acceptance. D116 keeps the performance floor and scan scope open and limits chip flows to two.

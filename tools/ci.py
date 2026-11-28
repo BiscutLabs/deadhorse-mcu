@@ -4,10 +4,11 @@ Default / --tier fast: structure, Python units, selected clocked block tests,
 fresh core emission/timing, concrete lockstep smoke and a fixed small formal set.
 T14 adds CDC, bus, bridge and mailbox block tests, their focused formal driver,
 and production-domain GF180 timing to both tiers. The four explicit T14
-user-authorized deferrals remain unproved. T17 retains reviewed I2C timeouts
-only after fresh emission matches the recorded model/job identity; its receipt
-labels them unproved and records that the solver was not rerun. No timeout
-automatically makes an unrelated check optional.
+user-authorized deferrals remain unproved. Fast runs the active I2C/USB
+regression on fresh models. Archived proof identities and the Ibex reference
+lock are reported in provenance.json. USB timing remains deferred. Use
+--tier fast --provenance-only --output <existing-fast-run> to repeat only
+the read-only audit and list stale bindings. Full retains historical gates.
 Intended for minutes; it is not complete ISA acceptance.
 --tier full: fast checks plus all prior full-gate workloads, complete configured
 ISA sweeps for baseline/registered/F and faithful-F profiles, full block tests and FPU checks.

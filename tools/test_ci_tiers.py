@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import ci_tiers
+import ci_provenance
 from ci_tiers import ROOT, plan
 
 
@@ -24,7 +25,11 @@ class TierTest(unittest.TestCase):
         output=ROOT/'build/tier-test'
         fast=plan('fast',output,[])
         full=plan('full',output,[['python3','retained-legacy.py']])
-        self.assertEqual(full[:len(fast)],fast)
+        full_only={'vendor-lock'}
+        self.assertEqual([name for name,_ in fast],
+                         [name for name,_ in full[:len(fast)+1] if name not in full_only])
+        for name,cmd in fast:
+            self.assertEqual(cmd,dict(full)[name]+(['--design-regression'] if name in {'usb','i2c-host'} else []))
         names=[name for name,_ in fast]
         self.assertEqual(len(names),len(set(names)))
         jobs=dict(fast)
@@ -41,9 +46,9 @@ class TierTest(unittest.TestCase):
         self.assertIn('faithful-local-no-f-formal',jobs)
         self.assertEqual(jobs['uart'][1:],['hw/ip/uart/check.py','--output','build/tier-test/fast/uart'])
         self.assertEqual(jobs['spi-host'][1:],['hw/ip/spi_host/check.py','--output','build/tier-test/fast/spi-host'])
-        self.assertEqual(jobs['i2c-host'][1:],['hw/ip/i2c_host/check.py','--output','build/tier-test/fast/i2c-host'])
+        self.assertEqual(jobs['i2c-host'][1:],['hw/ip/i2c_host/check.py','--output','build/tier-test/fast/i2c-host','--design-regression'])
         self.assertNotIn('i2c-recovery-loader',jobs) # PLAN05 E2 retires the block, not its replacement recovery tests
-        self.assertEqual(jobs['usb'][1:],['hw/ip/usb/check.py','--output','build/tier-test/fast/usb'])
+        self.assertEqual(jobs['usb'][1:],['hw/ip/usb/check.py','--output','build/tier-test/fast/usb','--design-regression'])
         self.assertIn(('full-legacy-00',['python3','retained-legacy.py']),full)
 
     def test_faithful_float_checks_are_separate_and_preserve_registered_checks(self):
@@ -99,10 +104,12 @@ class TierTest(unittest.TestCase):
                     return SimpleNamespace(returncode=0)
                 return SimpleNamespace(returncode=1)
             capture=io.StringIO()
-            with patch.object(ci_tiers,'plan',return_value=jobs),patch.object(ci_tiers,'snapshot',return_value={}), \
+            with patch.object(ci_provenance,'write_report') as audit, \
+                 patch.object(ci_tiers,'plan',return_value=jobs),patch.object(ci_tiers,'snapshot',return_value={}), \
                  patch.object(ci_tiers.subprocess,'check_output',return_value='test-commit'), \
                  patch.object(ci_tiers.subprocess,'run',side_effect=run),contextlib.redirect_stdout(capture):
                 code=ci_tiers.main(['--tier',tier,'--output',str(output)],[])
+                self.assertEqual(audit.call_count, int(tier=='fast'))
             return code,json.loads((output/'result.json').read_text()),capture.getvalue()
 
     def test_nested_deferrals_remain_visible_in_successful_fast_and_full_receipts(self):
@@ -143,12 +150,32 @@ class TierTest(unittest.TestCase):
                        dict(task='T19',status='unresolved',unresolved=[]),dict(task='other',status='pass',unresolved=[])):
             with self.subTest(detail=detail),self.assertRaisesRegex(ValueError,'Invalid USB success receipt'):
                 self.run_receipt_case(detail,job_name='usb')
-        code,receipt,_=self.run_receipt_case(dict(task='T19',status='pass',unresolved=[]),job_name='usb')
+        with self.assertRaisesRegex(ValueError,'wrong design regression scope'):
+            self.run_receipt_case(dict(task='T19',status='pass',unresolved=[]),job_name='usb')
+        code,receipt,_=self.run_receipt_case(dict(task='T19',scope='design_regression',status='pass',unresolved=[]),job_name='usb')
         self.assertEqual(code,0);self.assertEqual(receipt['status'],'pass')
 
     def test_missing_deferral_inventory_is_rejected(self):
         with self.assertRaisesRegex(ValueError,'Missing child deferral inventory'):
             self.run_receipt_case(dict(status='pass_with_deferrals'))
+
+    def test_provenance_collects_all_mismatches_and_preserves_design_verdict(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary).resolve()
+            out=root/'build'/'run'
+            out.mkdir(parents=True)
+            (root/'changed').write_text('changed after design regression')
+            prior=dict(tier='fast',status='pass',commit='test',
+                       source_sha256={'missing':'0'*64,'changed':'0'*64},commands=[])
+            (out/'result.json').write_text(json.dumps(prior))
+            with patch.object(ci_provenance,'vendor_bindings',return_value=[]), \
+                 patch.object(ci_provenance,'assertion_bindings',return_value=[]):
+                report=ci_provenance.write_report(root,out,prior)
+            self.assertEqual(report['status'],'issues')
+            states={r['id']:r['status'] for r in report['bindings']}
+            self.assertEqual(states,{'source:missing':'missing','source:changed':'stale',
+                                     'i2c-host:archive':'missing','usb:archive':'missing'})
+            self.assertEqual(json.loads((out/'result.json').read_bytes()),prior)
 
     def test_bus_formal_zero_exit_requires_success_receipt(self):
         with self.assertRaisesRegex(ValueError,'Missing bus-formal success receipt'):
@@ -186,9 +213,16 @@ class TierTest(unittest.TestCase):
             with self.subTest(detail=detail),self.assertRaisesRegex(ValueError,'Invalid I2C success receipt'):
                 self.run_receipt_case(detail,job_name='i2c-host')
         item=dict(id='T17-WRITE-CORRECT',status='deferred_unproved')
-        code,receipt,_=self.run_receipt_case(dict(task='T17',status='pass_with_deferrals',deferred=[item]),job_name='i2c-host')
+        code,receipt,_=self.run_receipt_case(dict(task='T17',status='pass_with_deferrals',deferred=[item]),job_name='i2c-host',tier='full')
         self.assertEqual(code,0)
         self.assertEqual(receipt['deferred'][0]['id'],item['id'])
+        jobs=[dict(id=ident,status='deferred_unproved') for ident in sorted(ci_tiers.I2C_FAST_DEFERRALS)]
+        self.assertEqual(self.run_receipt_case(dict(task='T17',status='pass_with_deferrals',deferred=jobs),
+                                               job_name='i2c-host')[0],0)
+        for altered in (jobs[1:],jobs+[dict(id='T17-TIMEOUT-CORRECT',status='deferred_unproved')]):
+            with self.assertRaisesRegex(ValueError,'active/deferred job inventory changed'):
+                self.run_receipt_case(dict(task='T17',status='pass_with_deferrals',deferred=altered),
+                                      job_name='i2c-host')
 
     def test_bus_formal_zero_exit_rejects_inconsistent_status_or_deferrals(self):
         ids=['T14-BUS-FAIR-M0','T14-BUS-FAIR-M1','T14-BUS-FAIR-M2','T14-BRIDGE-RETURN-DATA']

@@ -12,6 +12,14 @@ sys.path.insert(0,str(ROOT/'tools'))
 from formal import validate_job
 from deferred import authenticate, digest, environment_digest, load_policy
 
+# Approved T17 work inventory. The historical model is authenticated only
+# by provenance.py in a design-only run. A changed policy cannot exempt a job.
+DEFERRED_IDS = frozenset({
+    'T17-WRITE-COVER', 'T17-WRITE-CORRECT', 'T17-READ-CORRECT',
+    'T17-READ-COVER', 'T17-READ-CORRUPT', 'T17-RECOVER-CORRECT',
+    'T17-RECOVER-COVER', 'T17-RECOVER-CORRUPT',
+})
+
 CASES={
     'write':dict(top='I2cProtocolFormal',mode='bmc',depth=320,assertions=1,covers=2,
         scope='Bounded320 edges, HOLD1/LOW4/HIGH4/FREE4 timeout64; scripted START then arbitrary WRITE byte and ACK peer'),
@@ -26,7 +34,7 @@ CASES={
 }
 
 
-def run(output, regmap):
+def run(output, regmap, design_regression=False):
     output=Path(output).resolve(); output.relative_to(ROOT/'build')
     if output.exists() and any(output.iterdir()): raise ValueError('Use fresh output; preserve evidence')
     output.mkdir(parents=True,exist_ok=True)
@@ -48,8 +56,12 @@ def run(output, regmap):
                     log=log.relative_to(ROOT).as_posix())
     try:
         policy_path=Path(__file__).with_name('deferrals.json')
-        retained=load_policy(policy_path,{f'T17-{role.upper()}-{variant.upper()}' for role in CASES for variant in ('cover','corrupt','correct')})
-        receipt['retained_policy_sha256']=digest(policy_path)
+        retained={} if design_regression else load_policy(policy_path,
+            {f'T17-{role.upper()}-{variant.upper()}' for role in CASES for variant in ('cover','corrupt','correct')})
+        if not design_regression:
+            receipt['retained_policy_sha256']=digest(policy_path)
+        else:
+            receipt['scope']='design_regression'
         for role,config in CASES.items():
             directory=output/role; directory.mkdir()
             entry=dict(**config,jobs=[],status='running'); receipt['cases'][role]=entry
@@ -76,6 +88,12 @@ def run(output, regmap):
                     depth=config['depth'],timeout_seconds=120,expected_cells=expected,scope=config['scope'],
                     flow_sha256=hashlib.sha256(script.split('\n[files]')[0].encode()).hexdigest(),
                     environment_sha256=environment_digest(ROOT/'tools/env/lock.json'))
+                if design_regression and ident in DEFERRED_IDS:
+                    entry['jobs'].append(dict(id=ident, identity=identity, source_sha256=source_hashes,
+                        status='deferred_unproved', solver_rerun=False, seconds=0))
+                    receipt['deferred'].append(dict(id=ident,status='deferred_unproved',scope=config['scope'],
+                        reason='Outside the active portfolio; historical timeout/model binding is reported separately'))
+                    continue
                 if ident in retained:
                     row=dict(id=ident,mode=mode,engine=engine,depth=config['depth'],identity=identity,
                         source_sha256=source_hashes,seconds=0,
@@ -97,6 +115,8 @@ def run(output, regmap):
                 result=status_file.read_text().split()[0] if status_file.exists() else 'ERROR'
                 row['solver_status']=result;entry['jobs'].append(row)
                 if result=='TIMEOUT':
+                    if design_regression:
+                        raise RuntimeError('Active job timed out: '+ident)
                     if row['returncode']!=8:
                         raise RuntimeError(f'{ident}: TIMEOUT requires solver exit code8, got {row['returncode']}')
                     row['status']='deferred_unproved'
@@ -119,6 +139,7 @@ def run(output, regmap):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--json',required=True);p.add_argument('--output',required=True)
-    a=p.parse_args();result=run(ROOT/a.output,ROOT/a.json)
+    p.add_argument('--design-regression', action='store_true')
+    a=p.parse_args();result=run(ROOT/a.output,ROOT/a.json,a.design_regression)
     print(result['status'].upper()+' I2C formal')
     sys.exit(0 if result['status'] in ('pass','pass_with_deferrals') else 1)

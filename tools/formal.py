@@ -233,9 +233,12 @@ def main():
                         raise RuntimeError(f'CDC{width}: {status}')
                 receipt['blocks'][block]='pass'
             elif block=='bus':
+                # Isolation requires the 128-cycle watchdog to expire. A third
+                # search starts querying at frame 131, still unrolling from
+                # reset. Keep both original searches and the full depth/cap.
                 r=prove_block(block,'BusFormal','deadhorse.bus.EmitBusFormal',out/block,34,10,extra=('128',),depth=144,
                     assumptions=('request/payload held until grant','target accepts one credit, returns arbitrary delayed/error data; explicit cancellation establishes quiescence'),
-                    cover_engines='smtbmc z3\nbtor btormc',partitioned=True)
+                    cover_engines='smtbmc z3\nbtor btormc\nbtor btormc --bound-min=131',partitioned=True)
                 retain(block,r)
                 if r['status'] not in SUCCESS:raise RuntimeError(f'{block}: {r["status"]}')
             elif block=='bus_bridge':

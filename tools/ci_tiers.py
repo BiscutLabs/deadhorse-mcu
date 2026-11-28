@@ -1,5 +1,6 @@
 """Explicit fast/full local CI plans; no timeout-dependent check selection."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,9 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 BUS_FORMAL_DEFERRALS=frozenset(('T14-BUS-FAIR-M0','T14-BUS-FAIR-M1',
     'T14-BUS-FAIR-M2','T14-BRIDGE-RETURN-DATA'))
+I2C_FAST_DEFERRALS=frozenset(('T17-WRITE-CORRECT','T17-WRITE-COVER',
+    'T17-READ-CORRECT','T17-READ-COVER','T17-READ-CORRUPT',
+    'T17-RECOVER-CORRECT','T17-RECOVER-COVER','T17-RECOVER-CORRUPT'))
 
 
 def fast_commands(output):
@@ -64,6 +68,13 @@ def fast_commands(output):
 
 def plan(tier,output,legacy,triage_result=None,usb_evidence=None):
     commands=fast_commands(output/'fast')
+    if tier=='fast':
+        # Historical reference hashes are checked in the independent report.
+        # Full acceptance keeps the original, blocking vendor and USB checks.
+        commands=[(name,command) for name,command in commands if name!='vendor-lock']
+        for name,command in commands:
+            if name in ('usb','i2c-host'):
+                command.append('--design-regression')
     if usb_evidence:
         for name,command in commands:
             if name=='usb':command.extend(['--acceptance-evidence',str(usb_evidence)])
@@ -98,21 +109,33 @@ def main(argv,legacy):
     ap.add_argument('--tier',choices=('fast','full'),default='fast')
     ap.add_argument('--output')
     ap.add_argument('--list',action='store_true',help='Describe plan; does not execute or claim a pass')
+    ap.add_argument('--provenance-only', action='store_true',
+        help='Report current source, receipt and archived-evidence bindings for an existing fast run; no design check is run')
     ap.add_argument('--triage-result',help='Known critical triage result; unresolved budget blocks full instead of retrying it')
     ap.add_argument('--usb-evidence',help='Explicit packet/sampling/physical USB evidence manifest; audited without closed-proof solver retries')
     args=ap.parse_args(argv)
     default_output='build/ci-tiers/'+args.tier+'/'+str(time.time_ns())
     output=(ROOT/(args.output or default_output)).resolve()
     output.relative_to(ROOT/'build');commands=plan(args.tier,output,legacy,args.triage_result,args.usb_evidence)
+    if args.provenance_only:
+        if args.tier!='fast' or not args.output or args.list:
+            ap.error('--provenance-only needs --tier fast and an existing --output directory')
+        from ci_provenance import write_report
+        prior=json.loads((output/'result.json').read_bytes())
+        if prior['tier']!='fast':
+            ap.error('The specified receipt is not a fast design regression')
+        write_report(ROOT,output,prior)
+        return 0
     if args.list:
         print(json.dumps(dict(tier=args.tier,commands=commands),indent=2));return 0
     if (output/'result.json').exists():raise ValueError('Use a fresh output directory; retain previous CI evidence')
     output.mkdir(parents=True,exist_ok=True);started=time.monotonic();sources=snapshot()
     receipt=dict(status='running',tier=args.tier,commands=[],source_sha256=sources,
+        started_utc=datetime.now(timezone.utc).isoformat(),
         deferred=[],qualification_limits=[],
         commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
         full_tier='running' if args.tier=='full' else 'not run by this invocation',
-        scope='fixed fast checks; complete ISA sweep excluded' if args.tier=='fast' else 'fast plus complete legacy checks and F-integrated ISA/lockstep')
+        scope='design regression; USB timing deferred; historical bindings in provenance.json' if args.tier=='fast' else 'fast plus complete legacy checks and F-integrated ISA/lockstep')
     path=output/'result.json'
     def save():
         receipt['elapsed_seconds']=time.monotonic()-started
@@ -133,10 +156,12 @@ def main(argv,legacy):
                 # the prior generated evidence before their explicit full rerun.
                 shutil.copytree(ROOT/'build/t12',output/'previous-t12')
             log=output/f'{index:02d}-{name}.log';step=time.monotonic()
+            step_utc=datetime.now(timezone.utc).isoformat()
             print('RUN '+name+': '+' '.join(command),flush=True)
             with log.open('w') as stream:
                 result=subprocess.run(command,cwd=ROOT,stdout=stream,stderr=subprocess.STDOUT)
             receipt['commands'].append(dict(name=name,command=command,returncode=result.returncode,
+                started_utc=step_utc,ended_utc=datetime.now(timezone.utc).isoformat(),
                 seconds=time.monotonic()-step,log=str(log.relative_to(ROOT))))
             step_receipt=receipt['commands'][-1]
             bus_formal_success=name=='bus-formal' and result.returncode==0
@@ -188,9 +213,13 @@ def main(argv,legacy):
                                 any(d['id'] not in allowed or d.get('status')!='deferred_unproved' for d in deferred) or
                                 bool(deferred)!=(detail['status']=='pass_with_deferrals')):
                             raise ValueError('Invalid I2C success receipt')
+                        if args.tier=='fast' and {d['id'] for d in deferred}!=I2C_FAST_DEFERRALS:
+                            raise ValueError('Invalid I2C success receipt: active/deferred job inventory changed')
                     if usb_success:
                         if detail.get('task') != 'T19' or detail.get('status') != 'pass' or deferred or detail.get('unresolved') != []:
                             raise ValueError('Invalid USB success receipt')
+                        if args.tier=='fast' and detail.get('scope')!='design_regression':
+                            raise ValueError('Invalid USB success receipt: wrong design regression scope')
                     step_receipt['deferred']=deferred
                     receipt['deferred'].extend(dict(d,command=name,receipt=str(child.relative_to(ROOT))) for d in deferred)
                     limits=detail.get('qualification_limits',[])
@@ -213,4 +242,9 @@ def main(argv,legacy):
         print('PASS '+args.tier+' tier'+suffix,flush=True);return 0
     except BaseException as exc:
         receipt.update(status='unresolved',error=str(exc));raise
-    finally:save()
+    finally:
+        receipt['ended_utc']=datetime.now(timezone.utc).isoformat()
+        save()
+        if args.tier=='fast':
+            from ci_provenance import write_report
+            write_report(ROOT,output,receipt)

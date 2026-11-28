@@ -24,7 +24,8 @@ class UsbSamplingEngine(scenario: String) extends BlackBox with HasBlackBoxPath 
     val txReset = Output(Bool()); val rxReset = Output(Bool()); val txEmpty = Output(Bool()); val rxEmpty = Output(Bool())
     val violations = Output(UInt(11.W)); val coverage = Output(UInt(7.W))
   })
-  val root = Paths.get(Files.readString(Paths.get("build/plan03/usb-sampling-active.txt")).trim).toAbsolutePath.normalize
+  val root = Paths.get(sys.env.getOrElse("DEADHORSE_USB_SAMPLING_MODELS",
+    Files.readString(Paths.get("build/plan03/usb-sampling-active.txt")).trim)).toAbsolutePath.normalize
   require(root.startsWith(Paths.get("build").toAbsolutePath.normalize))
   require(Set("positive", "lookahead", "outputs", "spacing", "outputs-phase", "spacing-phase")(scenario))
   addPath(root.resolve(scenario).resolve("UsbSamplingEngine.v").toString)
@@ -54,7 +55,11 @@ class UsbSamplingBench(scenario: String) extends Module with UsbWirePorts {
 class UsbSamplingSpec extends AnyFunSuite with ChiselSim {
   private var scenario = "positive"
   implicit val outputDirectory: HasTestingDirectory = new HasTestingDirectory {
-    def getDirectory = Paths.get("build/plan03/usb-sampling-simulation", scenario).toAbsolutePath
+    def getDirectory = {
+      val work = Paths.get(sys.env.getOrElse("DEADHORSE_USB_SAMPLING_WORK", "build/plan03/usb-sampling-simulation")).toAbsolutePath.normalize
+      require(work.startsWith(Paths.get("build").toAbsolutePath.normalize))
+      work.resolve(scenario)
+    }
   }
   test("production sampling predicates hold on real control traffic and reset") {
     scenario = "positive"
