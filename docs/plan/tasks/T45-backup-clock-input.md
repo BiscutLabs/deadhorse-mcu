@@ -52,6 +52,12 @@ oscillator jitter. Board acceptance must cover clock quality.
    board connections. If infeasible, present two named digital pads and the
    precise functions or simultaneous uses that would be lost. Obtain pinout
    approval before modifying the production map or surrendering any function.
+   For each approved pin, publish the board signal, slot side/index,
+   `chip_top` PAD port, pad instance and receiver pin, `chip_core` net,
+   Chisel port and mux input/select in one table. Carry the assignment through
+   `soc.yaml`, `phys/gf180-ws-1x1/pad-map.yaml`, chip assembly and SDC.
+   Audit connectivity on the mapped chip and placed pad ring against that
+   table, including receiver enable and any output-driver disable.
 2. **Bind the selected root.** Implement the mux at the production clock
    boundary, with a characterized mux timing path in each mode. Trace every
    use of raw `OSC_IN`, including reset/qualification and test clock entry.
@@ -71,6 +77,19 @@ oscillator jitter. Board acceptance must cover clock quality.
    absence of extra pulses against an independent clock monitor. Include
    swapped mux inputs and a stability counter wired to the raw primary as
    negative controls. Record the static-strap assumption for formal checks.
+   Extend the existing `phys/gf180-ws-1x1/dv` chip-top fixture. Drive clock,
+   select and reset at their outward-facing PAD ports through the approved
+   receiver models. Use an independently scheduled testbench timebase so
+   holding the primary static cannot stop the testbench. Read-only internal
+   probes may diagnose clock edges. End-to-end success must also be visible
+   outside the chip. Observe a boot UART reply, have a USB host request and
+   validate the device descriptor over D+/D−, and exercise a firmware GPIO
+   input-to-output echo with the
+   tester driving the input pad and sampling the output pad. Run these
+   cases with each clock selection. Check released GPIO drive before the
+   tester takes ownership. Inject an incorrect pad-index binding and require
+   the chip-top test to detect it. Identify the unit, SoC-port or chip-pad
+   boundary of every reported test.
 4. **Time both modes.** Define both input clocks, case-analyze the strap
    separately and propagate the selected clock and its generated /6 clock.
    Cover both AON selections, the existing USB timing classes and clock/test
@@ -83,11 +102,13 @@ oscillator jitter. Board acceptance must cover clock quality.
 ## Acceptance (unverified)
 
 - [ ] Approved two-pad map and board strap/drive contract. SoC map, slot
-  inventory and chip-top pad binding checks pass with every existing
-  function accounted for.
-- [ ] Pad-level startup, fault, USB, divider and retained-wake checks pass
-  for both clock choices. Each injected fault is detected. Formal results
-  list assumptions, covers and any remaining bounds.
+  inventory, mapped receiver-to-mux trace and placed pad binding checks
+  pass with every existing function accounted for.
+- [ ] Simulated chip pads deliver the expected ROM UART reply, USB device
+  descriptor and firmware GPIO echo under each clock selection. Pad-driven
+  startup, fault, divider and retained-wake cases pass. Each injected
+  fault is detected. Formal results list assumptions, covers and remaining
+  bounds.
 - [ ] Mapped and post-CTS reports identify the active parent at every
   affected root, compare both source modes and retain existing limits.
 - [ ] Update the production clock/pin specs and T37/T38 handoff. Record
