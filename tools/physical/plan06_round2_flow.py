@@ -113,7 +113,7 @@ def find_final(run,tag,last):
     return steps[-1]
 
 
-def verify_restart(seed, review_path, prepared, gate, inputs):
+def verify_restart(seed, review_path, prepared, gate, inputs, updated_sources=None):
     directory = ROOT / 'build/plan06'
     prior_token = directory / 'round2-flow-started.json'
     prior = load(prior_token)
@@ -143,7 +143,40 @@ def verify_restart(seed, review_path, prepared, gate, inputs):
     for view in ('nl','pnl','sdc','json_h'):
         require(sha(Path(final_state[view])) == review['inherited_sha256'][view], 'Changed inherited view ' + view)
     for name in [*HARNESS, 'tools/physical/plan06_round4_seed.py']:
-        require(sha(ROOT/name) == review['source_sha256'][name], 'Changed reviewed source: ' + name)
+        digest = (updated_sources['tools/physical/plan06_round2_flow.py']
+                  if updated_sources and name == 'tools/physical/plan06_round2_flow.py'
+                  else review['source_sha256'][name])
+        require(sha(ROOT/name) == digest, 'Changed reviewed source: ' + name)
+
+
+def third_checkpoint(review_path, previous_review, gate, prepared):
+    directory = ROOT / 'build/plan06'
+    token_path = directory / 'round4-flow-started.json'
+    token = load(token_path)
+    require(token['round'] == 4 and token['prepared'] == sha(prepared) and
+            token['gate'] == sha(gate) and token['restart_review'] == sha(previous_review),
+            'Unmatched Round 4 traversal')
+    commands = Path(token['output']) / 'commands.json'
+    placement = load(commands)[-1]
+    require(placement['step'] == 'place' and placement['returncode'] == 2 and
+            'GPL-0307' in (Path(token['output'])/'place/flow.log').read_text(), 'Missing GPL-0307 stop')
+    old_place = directory/'round4-input01/runs/place'
+    checkpoint = old_place/'02-odb-applydeftemplate/state_out.json'
+    state = load(checkpoint)
+    require(state == load(old_place/'03-openroad-globalplacement/state_in.json'),
+            'Checkpoint differs from the failing step input')
+    review = load(review_path)
+    require(review['status'] == 'verified_third_restart' and review['expected_phi'] == '1.02',
+            'Missing coefficient review')
+    for key, path in [('state_sha256', checkpoint), ('commands_sha256', commands), ('prior_token_sha256', token_path)]:
+        require(review[key] == sha(path), 'Changed restart evidence ' + key)
+    views = {key:sha(Path(path)) for key,path in state.items() if key != 'metrics'}
+    require(views == review['views_sha256'], 'Changed inherited checkpoint view')
+    sources = review['source_sha256']
+    require('tools/physical/plan06_round2_flow.py' in sources, 'Missing independent flow review')
+    for name, digest in sources.items():
+        require(sha(ROOT/name) == digest, 'Changed independently reviewed source ' + name)
+    return checkpoint, sources
 
 
 def main():
@@ -154,12 +187,14 @@ def main():
     p.add_argument('--physical-review',type=Path,help='Independent reviewed hashes only if a physical-only script changed after CI')
     p.add_argument('--round4-seed',type=Path,help='Reviewed placement-only child of the failed Round 2 checkpoint')
     p.add_argument('--restart-review',type=Path,help='Independent hashes of the seeded database and restart harness')
+    p.add_argument('--third-review',type=Path,help='Review of the single approved coefficient change at GlobalPlacement')
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument('--freeze-gate',type=Path,metavar='FAST_RESULT')
     group.add_argument('--execute',action='store_true')
     a=p.parse_args()
     require(bool(a.round4_seed)==bool(a.restart_review) and (not a.round4_seed or a.execute),
             'Supply both Round 4 restart arguments in execution mode')
+    require(not a.third_review or a.round4_seed, 'Third traversal requires the Round 4 provenance chain')
     inputs=a.inputs.resolve();output=a.output.resolve()
     for path in (inputs,output,a.gate.resolve()):path.relative_to(ROOT/'build')
     prepared=inputs/'prepared.json'
@@ -170,8 +205,10 @@ def main():
     proof=load(a.gate); prep=load(prepared)
     require(proof['status']=='fast_design_passed_same_production' and proof['prepared_sha256']==sha(prepared),'Unmatched fast receipt')
     require(a.physical_review and sha(a.physical_review)==proof['independent_review_sha256'],'Unmatched independent review')
+    checkpoint, updated_sources = (third_checkpoint(a.third_review,a.restart_review,a.gate,prepared)
+                                   if a.third_review else (None, None))
     if a.round4_seed:
-        verify_restart(a.round4_seed,a.restart_review,prepared,a.gate,inputs)
+        verify_restart(a.round4_seed,a.restart_review,prepared,a.gate,inputs,updated_sources)
     else:
         require({n:sha(ROOT/n) for n in HARNESS}==proof['harness'],'Runner or hook changed after review/freeze')
     for f,h in prep['artifacts'].items():
@@ -180,7 +217,7 @@ def main():
         require(shutil.which(exe),'Missing native executable '+exe)
     # Exclusive run token: changing output directory does not authorize a second pass.
     round_number=4 if a.round4_seed else 2
-    token=ROOT/'build/plan06'/f'round{round_number}-flow-started.json'
+    token=ROOT/'build/plan06'/('third-flow-started.json' if checkpoint else f'round{round_number}-flow-started.json')
     output.mkdir(parents=True,exist_ok=False)
     history=[]
     flow=ROOT/'tools/physical/chip.py'; py=sys.executable
@@ -320,7 +357,8 @@ def main():
         authenticate_mapping()
     with token.open('x') as f:
         json.dump(dict(round=round_number,started_utc=started,prepared=sha(prepared),gate=sha(a.gate),output=str(output),
-                       restart_review=sha(a.restart_review) if a.restart_review else None),f)
+                       restart_review=sha(a.restart_review) if a.restart_review else None,
+                       third_review=sha(a.third_review) if checkpoint else None),f)
     try:
         if a.round4_seed:
             groups=a.round4_seed.resolve()/'state_out.json'
@@ -330,7 +368,16 @@ def main():
             pdn=stage('pdn',output/'power/state.json','Odb.SetPowerConnections','OpenROAD.GeneratePDN')
             groups=check_group('groups',pdn,False)
         first='OpenROAD.GlobalPlacementSkipIO' if a.round4_seed else 'Odb.RemovePDNObstructions'
-        gp=stage('place',groups,first,'OpenROAD.GlobalPlacement')
+        if checkpoint:
+            placement_config=load(cfg)
+            require(placement_config.get('PL_MAX_PHI_COEFFICIENT') is None,
+                    'Round 4 base config already overrides the coefficient')
+            placement_config['PL_MAX_PHI_COEFFICIENT']=1.02
+            placement_path=inputs/'single-placement.json'
+            save(placement_path,placement_config)
+            gp=stage('place',checkpoint,'OpenROAD.GlobalPlacement','OpenROAD.GlobalPlacement',placement_path)
+        else:
+            gp=stage('place',groups,first,'OpenROAD.GlobalPlacement')
         check_group('placed-audit',gp,True)
         gr=stage('repair-cts-and-globalroute',gp,'Odb.WriteVerilogHeader','OpenROAD.GlobalRouting')
         mid=collect(inputs,output)

@@ -222,6 +222,7 @@ active. D108 is the implementation authorization, not a change to the target.
 | **D116** | Batched physical qualification and regression policy | User direction 2026-11-28. Run fast design regression independently of evidence provenance. Identify every stale binding and retain every existing deferral and timing limit. Collect changes before emission/mapping, reuse a valid netlist or stage for constraint-only changes, and allow at most two full-chip flow runs (Rounds 2 and 4). S1/Q16 performance and T37 scope remain open user decisions. |
 | **D117** | Mode-specific strap qualification | Approved 2026-11-28. Check the mapped destinations of each dedicated HF, POR and AON selector per mode. Apply the boot strap value only on the boot-sampled branch. Keep shared GPIO1/MOSI and its asynchronous event path live. Amends PLAN06 Round 0.4. |
 | **D118** | Fast CI block mappings | Approved 2026-11-28. Ordinary fast design CI may map blocks in Round 0. Whole-chip emission/mapping and physical flow remain in their assigned rounds under D116. |
+| **D119** | Third PLAN06 physical traversal | Approved 2026-11-28 as a single extension to D116. Resume at routability-driven global placement from the saved Round 4 checkpoint with a smaller maximum density-penalty update coefficient. Keep the placement fences, timing constraints, USB deferrals and downstream checks. |
 
 ## Risks and evidence still required
 
