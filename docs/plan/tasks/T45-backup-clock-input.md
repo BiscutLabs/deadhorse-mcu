@@ -77,7 +77,8 @@ oscillator jitter. Board acceptance must cover clock quality.
    absence of extra pulses against an independent clock monitor. Include
    swapped mux inputs and a stability counter wired to the raw primary as
    negative controls. Record the static-strap assumption for formal checks.
-   Extend the existing `phys/gf180-ws-1x1/dv` chip-top fixture. Drive clock,
+   Reuse the package-pad suite delivered by [T46](T46-chip-pad-end-to-end.md).
+   T45 owns its two-source replay and clock-specific fault cases. Drive clock,
    select and reset at their outward-facing PAD ports through the approved
    receiver models. Use an independently scheduled testbench timebase so
    holding the primary static cannot stop the testbench. Read-only internal

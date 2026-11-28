@@ -185,6 +185,7 @@ changes before T38 acceptance. No integration-stage exit is claimed.
 | [x] | T43 | [wafer.space template and PDK](tasks/T43-wafer-space-physical-base.md) | Codex | D105/D109/D110/D111; current production; prerequisite for T38 | [Report](tasks/reports/T43.md): independent review approves scoped acceptance. Matched PDK area/timing, pad binding/boot/reset, full template baseline and actual20SRAM+LF/POR floorplan/padring/connected PDN pass. Combined analog footprint measured0.2149688024mm2; estimated headroom1.6044838321mm2. Analog electrical qualification and full T38 signoff remain open. No aggregate CI |
 | [!] | T44 | [Reset timing and distribution](tasks/T44-reset-distribution.md) | Codex | D113, T38 cts02 | [Report](tasks/reports/T44.md). Compact post-CTS logic 5.131315 mm² exceeds 5.113576 mm². Worst USB reset recovery −0.804544 ns SS. Worst main BIST removal −0.247452 ns SS and −0.409278 ns FF. 44 SS reset slew failures. Both AON selections agree. Frozen fast CI failed on USB data timing. The seeded RTL campaign passed. T37 remains paused and owns the scan tester wait measurement |
 | [ ] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | unassigned | D78, T43 pad inventory | Planning only. Two-pad feasibility and board strap contract precede RTL |
+| [ ] | T46 | [End-to-end GPIO and USB tests at the chip pads](tasks/T46-chip-pad-end-to-end.md) | unassigned | T19/T36/T43 fixtures | Primary-clock UART recovery, firmware GPIO echo and USB descriptor. T45 owns two-source replay |
 | [-] | S2 | Interconnect study | n/a | n/a | Withdrawn by D43 |
 | [x] | S3 | [Memory](tasks/S-spikes.md#s3-memory) | Codex | T02, T07, T08 | [Report](tasks/reports/S3.md): representative allocations/model checks and independent review pass; fast 29/29 with inherited T14 deferrals, full not run |
 | [ ] | S4 | [Latency/test](tasks/S-spikes.md#s4-latency-and-test-access) | unassigned | S1, T08, T09 | |
@@ -299,6 +300,8 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-11-28: Created T46 to own the end-to-end package-pad tests on the existing chip. T45 consumes the same suite when the backup clock is available.
 
 - 2026-11-28: Added T45 for an independently driven high-frequency clock and hardware select pad. The primary remains the board clock on OSC_IN. Physical pad choices require review.
 
