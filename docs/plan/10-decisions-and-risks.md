@@ -224,6 +224,7 @@ active. D108 is the implementation authorization, not a change to the target.
 | **D118** | Fast CI block mappings | Approved 2026-11-28. Ordinary fast design CI may map blocks in Round 0. Whole-chip emission/mapping and physical flow remain in their assigned rounds under D116. |
 | **D119** | Third PLAN06 physical traversal | Approved 2026-11-28 as a single extension to D116. Resume at routability-driven global placement from the saved Round 4 checkpoint with a smaller maximum density-penalty update coefficient. Keep the placement fences, timing constraints, USB deferrals and downstream checks. |
 | **D120** | Placement-only divergence diagnosis | Approved 2026-11-28. Replay the failing global-placement step from the D119 checkpoint with identical placement settings and diagnostic logging. Stop at global placement. The user also authorized automatic approval of follow-up requests for one hour; for this run the working window ends at 14:53 PST (22:53 UTC). |
+| **D121** | Qualify Tachyon OSS CVC for PLAN06 routed simulation | Approved 2026-11-28. Pin the simulator under its published electronic-design license and qualify it against observable GF180 SDF delay and timing-check controls before Round 3 uses it. Routed netlist, extraction and package-test acceptance remain in PLAN06. |
 
 ## Risks and evidence still required
 
