@@ -2,7 +2,7 @@
 
 ## Outcome
 
-Blocked. The incremental run diverged at iteration 475. OpenROAD restored the still-active regions from the snapshot labelled iteration 3, then wrote a database that passed all placement audits.
+Blocked. D124 diverged at iteration 475. The [D125 density penalty trial](#d125-initial-density-penalty-trial) improved early top-level overflow and diverged at iteration 374. The databases written after both fallbacks passed the placement audits.
 
 ## What changed
 
@@ -72,6 +72,33 @@ Between the named ten-iteration samples, the independent reader reconstructed ea
 At iteration 1 the congestion estimator requested density 1.3231 in region **200**, exceeding its 0.99 maximum. OpenROAD reverted the inflation and stopped that adjustment. Over the following iterations, the placer shortened nets by drawing cells together faster than it spread them across the available bins. As the density penalty rose, HPWL grew again and overflow fell slowly. At the guard, the top and 264 named groups were still active. Top-level overflow was seven times its 0.10 target. This interpretation follows the aggregate trajectory. The saved log has no intermediate per-net positions for attributing that movement to particular nets.
 
 **Proposal, pending approval.** Use the D124 input checkpoint and arguments, adding only `-init_density_penalty 0.00056` to the second global placement. The pinned default is 0.00008. OpenROAD scales the initial wirelength-to-density gradient ratio by this parameter. The proposed sevenfold increase is an **estimate** from the measured top-level penalty at iteration 200 divided by its initial value, `7.40e-12 / 1.06e-12 ≈ 7`. It tests whether applying more spreading force from the start avoids the early pileup. Compare overflow and HPWL at iterations 100 and 200 to the table. Acceptance still requires normal top-level and regional completion at the existing target and passing the placement audits. No placement was run for this diagnosis. [Pinned initialization](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L2643), [divergence guard](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L3239-L3246)
+
+### D125 initial density penalty trial
+
+D125 ran the second global-placement step from the same D122 database (ODB SHA-256 `8ddb5b37231254273efb86b27e08444f017760ce207a52f60140fc333e64510f`). The preflight verified the original step and printed the D124 arguments with only `-init_density_penalty 0.00056` appended. The two runs' input state files are byte-identical. Measurements below use OpenROAD `dcf36133`, the production mapping from `5278190` and the D125 driver based on `b8b164c`.
+
+```sh
+python3 tools/physical/plan06_incremental_place.py preflight --d125
+python3 tools/physical/plan06_incremental_place.py execute --d125
+rg '^\s*(100|200)\s*\|[^|]+\|[^|]+\|\s*[-+0-9.]+%\s*\|[^|]+\|\s*$' build/plan06/d12{4,5}-placement01/place/openroad-globalplacement.log
+```
+
+| Iteration | D124 top overflow | D125 top overflow | Change (D125 − D124) | D124 / D125 chip HPWL (million µm) |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 0.8032 | 0.7763 | −0.0269 | 13.264 / 13.605 |
+| 200 | 0.8067 | 0.7445 | −0.0622 | 12.531 / 13.956 |
+
+At iteration 374, top-level overflow was 0.630409 against the 0.10 target. Region 286 triggered GPL-0323 as its overflow rose from 0.141466 to 0.161497 and chip HPWL rose 24.96% from its value at that regional minimum. Only 103 of 365 named regions completed. OpenROAD restored the active regions from the snapshot labelled iteration 4 and exited zero. The convergence check correctly exited 1. Measured run time was 477 s wall clock (21:05:58–21:13:56 PST on November 28) and 455.588 s on the native monotonic timer.
+
+The three existing OpenROAD output audits exited zero on the D125 fallback database. Independent ODB/DEF readback found zero violations across 69,962 fixed instances, 11,940 non-USB fence members, 11,576 reset-distance checks, 5,478 USB fence members and the power connections of 22 macros. The checked ODB SHA-256 is `8358dde7f9480491144bf32d0c67dac75519f42c326878ef5e7432c15e83372b`. These are pre-legalization checks. The run stopped at global placement.
+
+```sh
+p=build/plan06
+s="$p/d125-placement01/place/state_out.json"
+openroad -no_init -python -exit tools/physical/plan06_region75_seed.py verify --seed "$p/d122-seed01/seed.json" --before-legalization --state "$s" --output "$p/d125-region75-audit01"
+openroad -no_init -python -exit tools/physical/plan06_round4_seed.py verify --seed "$p/round4-seed01/seed.json" --before-legalization --state "$s" --output "$p/d125-prior-audit01"
+openroad -no_init -python -exit tools/physical/plan06_round2_regions.py verify --inputs "$p/round4-input01" --manifest "$p/d122-seed01/nonusb.json" --state "$s" --output "$p/d125-regions-audit01"
+```
 
 ## Deviations from the brief
 

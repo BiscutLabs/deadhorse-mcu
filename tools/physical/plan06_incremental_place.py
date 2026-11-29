@@ -24,26 +24,36 @@ class IncrementalPlacement(PlacementReplay):
         script = path.read_text()
         marker = '    puts "PLAN06_REPLAY_ARGV $args"'
         require(script.count(marker) == 1, "Unexpected D122 command wrapper")
-        path.write_text(script.replace(marker, "    lappend args -incremental\n" + marker))
+        path.write_text(script.replace(marker, f"    lappend args {self.extra_args}\n" + marker))
         return str(path)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("preflight", "execute"))
+    parser.add_argument("--d125", action="store_true", help="Use the approved 0.00056 initial density penalty")
     args = parser.parse_args()
     original = verified_step(REVIEW_SHA)
     preflight = args.mode == "preflight"
-    out = BUILD / ("d124-preflight01" if preflight else "d124-placement01")
+    trial = "d125" if args.d125 else "d124"
+    preflight_dir = BUILD / f"{trial}-preflight01"
+    out = preflight_dir if preflight else BUILD / f"{trial}-placement01"
     step = IncrementalPlacement.load(STAGE / "config.json", str(SEED / "state_out.json"),
                                     pdk_root=str(ROOT / "build/t43/pdk-candidate"))
     step.argv = original.argv
     step.observe_branch = True
     step.preflight = preflight
-    expected = original.argv + " -incremental"
+    step.extra_args = "-incremental"
+    if args.d125:
+        baseline_log = BUILD / "d124-placement01/place" / LOG_NAME
+        require(sha(baseline_log) == "ee5fdf06cc15357d492d70fbfa189c9899b8d9674413dadad5e16f4ce0ee2b2a" and
+                re.findall(r"^PLAN06_REPLAY_ARGV (.+)$", baseline_log.read_text(), re.M)
+                == [original.argv + " -incremental"], "D124 baseline mismatch")
+        step.extra_args += " -init_density_penalty 0.00056"
+    expected = original.argv + " " + step.extra_args
     runner = sha(Path(__file__))
     if not preflight:
-        pre = load(BUILD / "d124-preflight01/result.json")
+        pre = load(preflight_dir / "result.json")
         require(pre["preflight_ok"] and pre["argv"] == expected and pre["runner_sha256"] == runner and
                 pre["seed_review_sha256"] == REVIEW_SHA, "Preflight mismatch")
     out.mkdir(exist_ok=False)
