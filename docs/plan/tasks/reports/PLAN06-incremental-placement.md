@@ -100,6 +100,24 @@ openroad -no_init -python -exit tools/physical/plan06_round4_seed.py verify --se
 openroad -no_init -python -exit tools/physical/plan06_round2_regions.py verify --inputs "$p/round4-input01" --manifest "$p/d122-seed01/nonusb.json" --state "$s" --output "$p/d125-regions-audit01"
 ```
 
+### Why region 286 stopped D125
+
+Measured with `python3 tools/physical/plan06_density_feedback.py` against both archived native logs, using the D125 checkout `6c9e651` and OpenROAD `dcf36133`. The [reader](../../../../tools/physical/plan06_density_feedback.py) verifies both log digests and matches the debug fields to the named regional samples. The exact D125 rise at the trigger uses the unrounded values in `build/plan06/d125-placement01/place/branch.jsonl`. The guard compares chip-wide HPWL at the current step with chip-wide HPWL at **that region's** lowest tracked overflow. Its other two tests use the region's own overflow. Top-level overflow does not enter the guard for region 286. [Pinned guard](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L3239-L3246)
+
+| Measured at iteration 374 unless indicated | D124 | D125 |
+| --- | ---: | ---: |
+| Top-level overflow | 0.754593 | 0.630409 |
+| Region 286 minimum (iteration) | 0.131406 (99) | 0.141466 (103) |
+| Region 286 overflow | 0.162122 | 0.161497 |
+| Rise from that minimum | 0.030716 | 0.020032 |
+| Chip HPWL growth from that minimum | 3.10% | 24.96% |
+
+The stronger initial density penalty made D125 spread earlier. It reached 0.71 top overflow on the way down at iteration 274, versus 472 for D124, at similar chip HPWL (15.157 versus 15.222 million µm). In D125 chip HPWL passed the 20% guard threshold at iteration 337, when region 286's rise was only 0.012940. The rise was 0.019537 at 373. At 374 it reached 0.020032 while regional overflow remained below 0.20, triggering GPL-0323. D124 never crossed the wirelength threshold for 286 through iteration 475, when region 69 stopped that run. The 286 fence needs 1,260 padded sites out of 4,394 unblocked in the saved seed manifest.
+
+**Proposed next trial, pending approval.** Reuse the D122 input ODB that started D125 and the D125 arguments, adding only `-reference_hpwl 70000000`. This setting scales the **per-iteration change** in chip HPWL when OpenROAD updates the density penalty. In D125 all 174 steps from iterations 201 through 374 increased HPWL. The measured median increase was 34.64 million database units (DBU) per step, versus the pinned reference of 446 million DBU. The measured median penalty multiplier was still 1.00904. [Pinned update rule](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L2892-L2903)
+
+The proposed 70 million DBU is an experimental setting, rounded from twice that median. At the same measured wirelength increase, the **estimated** multiplier is `1.0098^(1 − 34.64/70) = 1.00494`. This lets spreading continue while making the solver back off sooner when it lengthens nets. The rule for shortening nets is independent of this setting. Slower spreading could also stall top-level progress. Compare chip HPWL at the next descending 0.71 overflow crossing against D125, then check whether top-level overflow progresses below D125's 0.630409 at the guard. Acceptance requires normal completion at 0.10 for the top and all named regions, plus the existing output audits. This proposal was evaluated from saved logs and source only.
+
 ## Deviations from the brief
 
 OpenROAD also uses message ID `GPL-0051` to report routability inflation. The original driver's final initialization check treated all occurrences as evidence of quadratic initialization. The corrected read-only check matches the initialization message and iteration records. Two injected initialization markers were both rejected. The frozen driver used for the traversal is preserved alongside the results.

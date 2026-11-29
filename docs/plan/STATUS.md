@@ -314,6 +314,7 @@ production verification debt. T31 is withdrawn rather than deferred work.
 
 ## Log
 
+- 2026-11-28: D124/D125 readback traced region 286's earlier divergence to chip-wide wirelength growth during spreading. A [single change to the wirelength reference](tasks/reports/PLAN06-incremental-placement.md#why-region-286-stopped-d125) is proposed. PLAN06 remains blocked at placement.
 - 2026-11-28: D125 completed its one approved placement. Top-level overflow improved to 0.7763 and 0.7445 at iterations 100 and 200. Region 286 triggered fallback at iteration 374. All output audits passed. [Report](tasks/reports/PLAN06-incremental-placement.md#d125-initial-density-penalty-trial).
 - 2026-11-28: D124 saved-run diagnosis traced the divergence to regional overflow and chip-wide wirelength. Top-level overflow reached 0.8067 at iteration 200 and was still 0.7057 when the guard fired. A [single initial-density-penalty change](tasks/reports/PLAN06-incremental-placement.md#saved-run-diagnosis-and-proposed-next-step) is proposed. PLAN06 remains blocked at placement.
 - 2026-11-28: D124 ran with only `-incremental` added. Region 69 triggered divergence at iteration 475. All output audits passed on the database written after fallback. [Report](tasks/reports/PLAN06-incremental-placement.md).
