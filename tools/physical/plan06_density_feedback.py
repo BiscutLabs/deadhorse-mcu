@@ -1,4 +1,4 @@
-"""Compare region 286 and the density update in the two archived incremental runs."""
+"""Compare region 286 and the density update in archived incremental placements."""
 import hashlib
 from pathlib import Path
 from statistics import median
@@ -10,6 +10,7 @@ BUILD = Path(__file__).resolve().parents[2] / "build/plan06"
 LOGS = {
     "d124": "ee5fdf06cc15357d492d70fbfa189c9899b8d9674413dadad5e16f4ce0ee2b2a",
     "d125": "9f43f0da62b9df12ae94a895617a70c6fe870603c7d81e50dda5f6da30f6f74e",
+    "d126": "6d423ac23ea0edba61ca62417828315874c21a18950533e8315b5de202229d68",
 }
 TOP, REGION = "Top-level", "p06_reset_286"
 

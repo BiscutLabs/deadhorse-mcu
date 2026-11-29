@@ -2,7 +2,7 @@
 
 ## Outcome
 
-Blocked. D124 diverged at iteration 475. The [D125 density penalty trial](#d125-initial-density-penalty-trial) improved early top-level overflow and diverged at iteration 374. The databases written after both fallbacks passed the placement audits.
+Blocked. D124 diverged at iteration 475. D125 and [D126](#d126-wirelength-feedback-trial) both diverged on region 286. D126 reduced wirelength by 0.30% at the measured overflow crossing. All three fallback databases passed their placement audits.
 
 ## What changed
 
@@ -117,6 +117,33 @@ The stronger initial density penalty made D125 spread earlier. It reached 0.71 t
 **Proposed next trial, pending approval.** Reuse the D122 input ODB that started D125 and the D125 arguments, adding only `-reference_hpwl 70000000`. This setting scales the **per-iteration change** in chip HPWL when OpenROAD updates the density penalty. In D125 all 174 steps from iterations 201 through 374 increased HPWL. The measured median increase was 34.64 million database units (DBU) per step, versus the pinned reference of 446 million DBU. The measured median penalty multiplier was still 1.00904. [Pinned update rule](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L2892-L2903)
 
 The proposed 70 million DBU is an experimental setting, rounded from twice that median. At the same measured wirelength increase, the **estimated** multiplier is `1.0098^(1 − 34.64/70) = 1.00494`. This lets spreading continue while making the solver back off sooner when it lengthens nets. The rule for shortening nets is independent of this setting. Slower spreading could also stall top-level progress. Compare chip HPWL at the next descending 0.71 overflow crossing against D125, then check whether top-level overflow progresses below D125's 0.630409 at the guard. Acceptance requires normal completion at 0.10 for the top and all named regions, plus the existing output audits. This proposal was evaluated from saved logs and source only.
+
+### D126 wirelength feedback trial
+
+Measured on production mapping `5278190` with OpenROAD `dcf36133` and the D126 driver based on checkout `0bfa12b`. Preflight authenticated the D122 input ODB used by D125 and verified the single added argument `-reference_hpwl 70000000`. Independent log comparison found that every active region matched D125 in all six logged update fields through iteration 127. The first difference was at iteration 128.
+
+| Measured | D125 | D126 |
+| --- | ---: | ---: |
+| First descending sample at or below 0.71 (iteration) | 0.709931 (274) | 0.709587 (311) |
+| Whole-chip HPWL at that sample (million µm) | 15.157035 | 15.111057 |
+| Region 286 divergence iteration | 374 | 451 |
+| Top-level overflow at divergence (target 0.10) | 0.630409 | 0.630346 |
+| Named regions finished | 103 of 365 | 103 of 365 |
+
+D126 accumulated wirelength more slowly. Region 286 crossed the chip wirelength growth threshold at iteration 408, versus 337 in D125. At 451 its regional overflow had risen by 0.020004 from its minimum and chip HPWL had risen by 24.00% from the corresponding reference. The run first went below D125's terminal top-level overflow on that same iteration, by 0.000063. OpenROAD restored active regions to the snapshot labelled iteration 4, exited zero, and the convergence check exited 1. Measured wall time was 556.4 s (22:16:46–22:26:02 PST on November 28), with 524.6 s on the native monotonic timer. The approved trial ended at global placement.
+
+```sh
+python3 tools/physical/plan06_incremental_place.py preflight --d126
+python3 tools/physical/plan06_incremental_place.py execute --d126
+python3 tools/physical/plan06_density_feedback.py
+p=build/plan06
+s="$p/d126-placement01/place/state_out.json"
+openroad -no_init -python -exit tools/physical/plan06_region75_seed.py verify --seed "$p/d122-seed01/seed.json" --before-legalization --state "$s" --output "$p/d126-region75-audit01"
+openroad -no_init -python -exit tools/physical/plan06_round4_seed.py verify --seed "$p/round4-seed01/seed.json" --before-legalization --state "$s" --output "$p/d126-prior-audit01"
+openroad -no_init -python -exit tools/physical/plan06_round2_regions.py verify --inputs "$p/round4-input01" --manifest "$p/d122-seed01/nonusb.json" --state "$s" --output "$p/d126-regions-audit01"
+```
+
+All three pre-legalization output audits exited zero on the fallback ODB, SHA-256 `8a71971e338625d300b4097ce5574dd0b9403c5d865e0886d6e52dec22a69735`. Independent ODB/DEF readback found zero violations across 69,962 fixed placements, 11,940 non-USB fence members, 11,576 reset distances, 5,478 USB fence members and 22 macro power bindings. Receipts are in `build/plan06/d126-independent-reader01/result.json` and `build/plan06/d126-output-review01/result.json`.
 
 ## Deviations from the brief
 

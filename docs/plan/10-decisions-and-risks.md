@@ -229,6 +229,7 @@ active. D108 is the implementation authorization, not a change to the target.
 | **D123** | Attribute placement wirelength growth | Approved 2026-11-28. Inspect the saved D122 run first. If its records lack per-net measurements, replay the same global-placement step once with a read-only observer. Use the D122 seed and solver settings, and stop at placement. |
 | **D124** | Incremental second global placement | Approved 2026-11-28. Run the second global-placement step once from D122 with only the native `-incremental` flag added. Check convergence and the output placement audits. |
 | **D125** | Initial density penalty for incremental placement | Approved 2026-11-28. Repeat D124 once from the same input checkpoint with `-init_density_penalty 0.00056`. Compare top-level overflow at iterations 100 and 200 and check convergence and the existing placement audits. |
+| **D126** | Wirelength feedback in incremental placement | Approved 2026-11-28. Run D125 once from the D122 input database with only `-reference_hpwl 70000000` added. Compare wirelength at the descending 0.71 overflow crossing and retain the convergence and output audit requirements. |
 
 ## Risks and evidence still required
 

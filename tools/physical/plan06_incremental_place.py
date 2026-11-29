@@ -31,11 +31,16 @@ class IncrementalPlacement(PlacementReplay):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("preflight", "execute"))
-    parser.add_argument("--d125", action="store_true", help="Use the approved 0.00056 initial density penalty")
+    trials = parser.add_mutually_exclusive_group()
+    trials.add_argument("--d125", dest="trial", action="store_const", const="d125",
+                        help="Use the approved 0.00056 initial density penalty")
+    trials.add_argument("--d126", dest="trial", action="store_const", const="d126",
+                        help="Use D125 with a reference HPWL of 70000000 DBU")
+    parser.set_defaults(trial="d124")
     args = parser.parse_args()
     original = verified_step(REVIEW_SHA)
     preflight = args.mode == "preflight"
-    trial = "d125" if args.d125 else "d124"
+    trial = args.trial
     preflight_dir = BUILD / f"{trial}-preflight01"
     out = preflight_dir if preflight else BUILD / f"{trial}-placement01"
     step = IncrementalPlacement.load(STAGE / "config.json", str(SEED / "state_out.json"),
@@ -44,12 +49,18 @@ def main():
     step.observe_branch = True
     step.preflight = preflight
     step.extra_args = "-incremental"
-    if args.d125:
+    if trial in ("d125", "d126"):
         baseline_log = BUILD / "d124-placement01/place" / LOG_NAME
         require(sha(baseline_log) == "ee5fdf06cc15357d492d70fbfa189c9899b8d9674413dadad5e16f4ce0ee2b2a" and
                 re.findall(r"^PLAN06_REPLAY_ARGV (.+)$", baseline_log.read_text(), re.M)
                 == [original.argv + " -incremental"], "D124 baseline mismatch")
         step.extra_args += " -init_density_penalty 0.00056"
+    if trial == "d126":
+        baseline_log = BUILD / "d125-placement01/place" / LOG_NAME
+        require(sha(baseline_log) == "9f43f0da62b9df12ae94a895617a70c6fe870603c7d81e50dda5f6da30f6f74e" and
+                re.findall(r"^PLAN06_REPLAY_ARGV (.+)$", baseline_log.read_text(), re.M)
+                == [original.argv + " " + step.extra_args], "D125 baseline mismatch")
+        step.extra_args += " -reference_hpwl 70000000"
     expected = original.argv + " " + step.extra_args
     runner = sha(Path(__file__))
     if not preflight:
