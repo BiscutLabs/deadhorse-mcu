@@ -28,6 +28,22 @@ class IncrementalPlacement(PlacementReplay):
         return str(path)
 
 
+def reviewed_pilot():
+    seed = BUILD / "d127-seed01"
+    receipt = BUILD / "d127-seed-review01/result.json"
+    require(sha(receipt) == "71327a9b7cc147175cf3e0f2cd3dbc3188aee9e4918c62140b7c5fafab493927",
+            "D127 independent seed receipt changed")
+    review = load(receipt)
+    require(review["status"] == "verified" and
+            all(sha(seed / name) == review[key] for name, key in
+                (("state_out.json","state_sha256"), ("chip_top.odb","odb_sha256"),
+                 ("chip_top.def","def_sha256"), ("nonusb.json","manifest_sha256"))),
+            "Unverified D127 checkpoint")
+    require(load(seed/"state_out.json") == dict(load(SEED/"state_out.json"), odb=str(seed/"chip_top.odb"),
+            **{"def":str(seed/"chip_top.def")}), "D127 changed inherited inputs")
+    return seed, sha(receipt)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("preflight", "execute"))
@@ -36,6 +52,8 @@ def main():
                         help="Use the approved 0.00056 initial density penalty")
     trials.add_argument("--d126", dest="trial", action="store_const", const="d126",
                         help="Use D125 with a reference HPWL of 70000000 DBU")
+    trials.add_argument("--d127", dest="trial", action="store_const", const="d127",
+                        help="Use the D127 reset-group checkpoint with D126 settings")
     parser.set_defaults(trial="d124")
     args = parser.parse_args()
     original = verified_step(REVIEW_SHA)
@@ -43,30 +61,36 @@ def main():
     trial = args.trial
     preflight_dir = BUILD / f"{trial}-preflight01"
     out = preflight_dir if preflight else BUILD / f"{trial}-placement01"
-    step = IncrementalPlacement.load(STAGE / "config.json", str(SEED / "state_out.json"),
+    seed, seed_review = reviewed_pilot() if trial == "d127" else (SEED, REVIEW_SHA)
+    step = IncrementalPlacement.load(STAGE / "config.json", str(seed / "state_out.json"),
                                     pdk_root=str(ROOT / "build/t43/pdk-candidate"))
     step.argv = original.argv
     step.observe_branch = True
     step.preflight = preflight
     step.extra_args = "-incremental"
-    if trial in ("d125", "d126"):
+    if trial in ("d125", "d126", "d127"):
         baseline_log = BUILD / "d124-placement01/place" / LOG_NAME
         require(sha(baseline_log) == "ee5fdf06cc15357d492d70fbfa189c9899b8d9674413dadad5e16f4ce0ee2b2a" and
                 re.findall(r"^PLAN06_REPLAY_ARGV (.+)$", baseline_log.read_text(), re.M)
                 == [original.argv + " -incremental"], "D124 baseline mismatch")
         step.extra_args += " -init_density_penalty 0.00056"
-    if trial == "d126":
+    if trial in ("d126", "d127"):
         baseline_log = BUILD / "d125-placement01/place" / LOG_NAME
         require(sha(baseline_log) == "9f43f0da62b9df12ae94a895617a70c6fe870603c7d81e50dda5f6da30f6f74e" and
                 re.findall(r"^PLAN06_REPLAY_ARGV (.+)$", baseline_log.read_text(), re.M)
                 == [original.argv + " " + step.extra_args], "D125 baseline mismatch")
         step.extra_args += " -reference_hpwl 70000000"
     expected = original.argv + " " + step.extra_args
+    if trial == "d127":
+        baseline = BUILD / "d126-placement01/place" / LOG_NAME
+        require(sha(baseline) == "6d423ac23ea0edba61ca62417828315874c21a18950533e8315b5de202229d68" and
+                re.findall(r"^PLAN06_REPLAY_ARGV (.+)$", baseline.read_text(), re.M) == [expected],
+                "Solver arguments differ from D126")
     runner = sha(Path(__file__))
     if not preflight:
         pre = load(preflight_dir / "result.json")
         require(pre["preflight_ok"] and pre["argv"] == expected and pre["runner_sha256"] == runner and
-                pre["seed_review_sha256"] == REVIEW_SHA, "Preflight mismatch")
+                pre["seed_review_sha256"] == seed_review, "Preflight mismatch")
     out.mkdir(exist_ok=False)
     start, clock = utc(), time.monotonic()
     place = out / "place"
@@ -92,7 +116,7 @@ def main():
                  and sorted(roster) == sorted(["Top-level", *(name for name, _ in done)]))
     stopped = preflight and "PLAN06_PREFLIGHT_STOP" in log and not roster and not state.exists()
     save(out / "result.json", dict(mode=args.mode, preflight_ok=stopped, argv=expected, start_utc=start,
-         end_utc=utc(), seconds=time.monotonic()-clock, runner_sha256=runner, seed_review_sha256=REVIEW_SHA,
+         end_utc=utc(), seconds=time.monotonic()-clock, runner_sha256=runner, seed_review_sha256=seed_review,
          native_exit=events[-1]["code"], error=error, converged=converged, named_finishes=len(done),
          top_finish=top, roster=len(roster), hits=hits, log_sha256=sha(place / LOG_NAME),
          state_sha256=sha(state) if state.exists() else None, odb_sha256=sha(odb) if odb else None))

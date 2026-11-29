@@ -230,6 +230,7 @@ active. D108 is the implementation authorization, not a change to the target.
 | **D124** | Incremental second global placement | Approved 2026-11-28. Run the second global-placement step once from D122 with only the native `-incremental` flag added. Check convergence and the output placement audits. |
 | **D125** | Initial density penalty for incremental placement | Approved 2026-11-28. Repeat D124 once from the same input checkpoint with `-init_density_penalty 0.00056`. Compare top-level overflow at iterations 100 and 200 and check convergence and the existing placement audits. |
 | **D126** | Wirelength feedback in incremental placement | Approved 2026-11-28. Run D125 once from the D122 input database with only `-reference_hpwl 70000000` added. Compare wirelength at the descending 0.71 overflow crossing and retain the convergence and output audit requirements. |
+| **D127** | Reset fence pilot | Approved 2026-11-29. Prepare the [40-group pilot](tasks/reports/PLAN06-reset-site-feasibility.md) from D122, lock its 1,318 cells at the verified sites and retire those fences. Run one incremental placement using D126's arguments after the checkpoint audit. Retain the physical and convergence checks. |
 
 ## Risks and evidence still required
 
