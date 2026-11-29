@@ -1,6 +1,6 @@
 # Status
 
-Single progress tracker. Last updated: 2026-11-28
+Single progress tracker. Last updated: 2026-11-29
 States: `[ ]` not started, `[~]` in progress, `[!]` blocked, `[x]` complete,
 `[-]` withdrawn.
 Decision checks record the user's approvals, not implementation completion.
@@ -315,6 +315,7 @@ production verification debt. T31 is withdrawn rather than deferred work.
 
 ## Log
 
+- 2026-11-29: [Read-only reset fence study](tasks/reports/PLAN06-reset-site-feasibility.md) found padded legal sites for 11,940 cells inside all 364 non-USB group bounds. The D122 checkpoint remains unchanged and global placement remains open.
 - 2026-11-28: D126 ended at iteration 451 with top-level overflow 0.630346 and 103 of 365 named regions finished. All output audits passed on the fallback database. [Report](tasks/reports/PLAN06-incremental-placement.md#d126-wirelength-feedback-trial).
 - 2026-11-28: D124/D125 readback traced region 286's earlier divergence to chip-wide wirelength growth during spreading. A [single change to the wirelength reference](tasks/reports/PLAN06-incremental-placement.md#why-region-286-stopped-d125) is proposed. PLAN06 remains blocked at placement.
 - 2026-11-28: D125 completed its one approved placement. Top-level overflow improved to 0.7763 and 0.7445 at iterations 100 and 200. Region 286 triggered fallback at iteration 374. All output audits passed. [Report](tasks/reports/PLAN06-incremental-placement.md#d125-initial-density-penalty-trial).
