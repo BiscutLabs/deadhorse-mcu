@@ -312,6 +312,7 @@ production verification debt. T31 is withdrawn rather than deferred work.
 
 ## Log
 
+- 2026-11-28: Read-only analysis of D123 found southward spreading and loss of the preliminary fenced-cell coordinates on restart. A [one-flag incremental placement trial](tasks/reports/PLAN06-wirelength.md#vertical-spreading-and-proposed-placement-restart) is proposed. PLAN06 remains blocked at global placement.
 - 2026-11-28: D123 approved. The completed placement replay reproduced the D122 log byte for byte. All 136,113 signal nets were ranked. The 70-bit main-to-AON request output was the largest named vector, accounting for 3.22% of the increase. [Report](tasks/reports/PLAN06-wirelength.md).
 
 - 2026-11-28: D122 region 75 seed audits passed. The single attempt stopped at GPL-0307 on region 324 and wrote no placed ODB. [Report](tasks/reports/PLAN06-region75-placement.md).

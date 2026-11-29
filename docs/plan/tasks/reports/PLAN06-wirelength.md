@@ -60,6 +60,28 @@ The top net is driven by the UART TX flop `_234863_/Q`. Its downstream logic rea
 
 The 143 unique nets touching the fixed cells of region 75 or the cells of region 324 added 6,146.6295 µm. Two nets touch both groups and are counted once. None of the 20 largest increases touches either group. Across all placement fences, nets with every endpoint outside a fence contributed 61.57%, nets crossing a fence boundary contributed 36.81%, and nets entirely inside one fence contributed 1.62%. Nets with two through nine pins contributed 84.57%. Nets driving asynchronous reset/set pins contributed 1.09%, including the functional GPIO set inputs. Nets driving clock pins contributed 0.07%.
 
+### Vertical spreading and proposed placement restart
+
+The following command measured the saved replay and its authenticated input ODB on base `c726752` with OpenROAD `dcf36133`.
+
+```sh
+export PYTHONPATH="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))'):${PYTHONPATH:-}"
+openroad -no_init -python -exit tools/physical/plan06_vertical.py \
+  build/plan06/d123-placement01 --seed-odb build/plan06/d122-seed01/chip_top.odb
+```
+
+Both edges of the average nonempty net bounding box moved south. The lower edge moved 145.31 µm and the upper edge moved 128.92 µm. Of 83,174 boxes that grew taller, 63,240 extended outward only at the lower edge. These are changes in net extrema. The cell defining an extremum can change between samples.
+
+The floorplan offers more room in that direction. Of two equal 6.451 mm² core halves, the north has 3.537 mm² reserved by placement fences and the south has 0.679 mm². Intersecting the actual rows with the complement of all fences, fixed instance boxes and blockages leaves **2.055 mm² available to unfenced cells in the north and 2.995 mm² in the south**. The physical asymmetry is consistent with the southward response as the placer tries to resolve overlap.
+
+The strongest explanation for the observed spread is the placer's increasing density penalty. From iterations 500 to 590 the printed top-level penalty rose from 3.42×10⁻¹¹ to 1.58×10⁻¹⁰ (4.62×), while top-level overflow fell from 0.7989 to 0.6784. The pinned solver applies the penalty to its density gradient on both axes. Its log contains 25 congestion reports and zero routability-inflation calls. Separately, the placer had already raised the top-level density target from 0.35 to 0.56 to accommodate 55.40% effective utilization in the available area. The snapshots contain no per-cell force vectors that could trace the southward bias to a particular macro or fence. [Gradient calculation](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L2727-L2736)
+
+**Proposed single change.** Append `-incremental` to the failing second `global_placement` command and load the same D122 ODB. The ODB has zero unplaced instances. It contains 17,418 movable fenced cells at 15,785 distinct centers, all inside their own fences. The default initialization log confirms it assigned all 17,418 to their respective fence centers, giving them only 365 starting positions before the quadratic solve. For region 324 alone the median initial Manhattan displacement is 54.2135 µm. The earlier skip-I/O stage finished with top-level overflow 0.0981. The failing stage began its Nesterov solve at 0.9588. The stages differ in I/O treatment and settings, so these readings provide context only.
+
+On this fully placed input, incremental mode skips the quadratic initialization and starts a fresh Nesterov solve from the checkpoint distribution. Filler positions and optimizer state are rebuilt and movable cells receive the standard small coordinate perturbation. The fixed cells retain their ODB status. The pinned LibreLane `PL_SKIP_INITIAL_PLACEMENT` option still executes the fence-centering loop, so this proposal requires passing the native `-incremental` flag at this step. A Tcl dispatch check stopped at the native entry point and confirmed the existing arguments select normal initialization and the single added flag selects incremental placement. [Incremental dispatch](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/replace.cpp#L100-L134) · [Default initialization](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/initialPlace.cpp#L130-L168)
+
+For a future placement-only trial, check the zero-unplaced branch in the log, compare starting top-level and region 324 overflow, and retain the D122 density, 1.02 maximum phi coefficient, routability mode, fences, timing constraints and divergence guard. Acceptance requires normal convergence and an output ODB that passes the existing fixed-site, fence, reset-distance and macro-connection audits. Global placement from the proposed initialization has not been run.
+
 ## Deviations from the brief
 
 D123 authorizes one additional diagnostic replay of global placement. No settings or RTL were changed.
