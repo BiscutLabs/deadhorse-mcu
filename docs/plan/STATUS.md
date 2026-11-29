@@ -313,6 +313,7 @@ production verification debt. T31 is withdrawn rather than deferred work.
 
 ## Log
 
+- 2026-11-28: D124 saved-run diagnosis traced the divergence to regional overflow and chip-wide wirelength. Top-level overflow reached 0.8067 at iteration 200 and was still 0.7057 when the guard fired. A [single initial-density-penalty change](tasks/reports/PLAN06-incremental-placement.md#saved-run-diagnosis-and-proposed-next-step) is proposed. PLAN06 remains blocked at placement.
 - 2026-11-28: D124 ran with only `-incremental` added. Region 69 triggered divergence at iteration 475. All output audits passed on the database written after fallback. [Report](tasks/reports/PLAN06-incremental-placement.md).
 - 2026-11-28: Read-only analysis of D123 found southward spreading and loss of the preliminary fenced-cell coordinates on restart. A [one-flag incremental placement trial](tasks/reports/PLAN06-wirelength.md#vertical-spreading-and-proposed-placement-restart) is proposed. PLAN06 remains blocked at global placement.
 - 2026-11-28: D123 approved. The completed placement replay reproduced the D122 log byte for byte. All 136,113 signal nets were ranked. The 70-bit main-to-AON request output was the largest named vector, accounting for 3.22% of the increase. [Report](tasks/reports/PLAN06-wirelength.md).

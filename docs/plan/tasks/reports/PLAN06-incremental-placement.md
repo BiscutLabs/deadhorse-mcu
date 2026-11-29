@@ -46,6 +46,33 @@ Measured by the commands above and compared with the saved native D122 log. Top-
 
 The single placement execution ran from 20:33:30 to 20:43:24 PST on November 28, 2026 (9 min 54 s wall time, 565.148 s on the native monotonic timer). OpenROAD made two routability passes and reported that the congestion target was unreached. No downstream physical stage ran.
 
+### Saved-run diagnosis and proposed next step
+
+Measured from the archived D124 run on production base `5278190`, using the reader checkout `b652a48`. The native log SHA-256 is `ee5fdf06cc15357d492d70fbfa189c9899b8d9674413dadad5e16f4ce0ee2b2a`. Readback commands in the physical workspace:
+
+```sh
+p=build/plan06
+log="$p/d124-placement01/place/openroad-globalplacement.log"
+sha256sum "$log"
+rg '^\s*(0|100|200|470)\s*\|[^|]+\|[^|]+\|\s*[-+0-9.]+%\s*\|[^|]+\|\s*$|GPL-0053|GPL-0089' "$log"
+cat "$p/d124-placement01/place/branch.jsonl"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(len(r["active"]), [a for a in r["active"] if a["name"] in ("Top-level","p06_reset_69")], r["69"][-2:])' "$p/d124-independent-reader01/near.json"
+python3 -c 'import json,sys; g=json.load(open(sys.argv[1]))["p06_reset_69"]; print(g["padded_cell_sites"], g["unblocked_sites"])' "$p/d122-seed01/nonusb.json"
+```
+
+Between the named ten-iteration samples, the independent reader reconstructed each active region from the six debug fields in roster order. Region 69 reached its lowest recorded overflow of 0.113997 at iteration 261, still above the 0.10 convergence target. The divergence guard compares each region's overflow to its own minimum and compares **whole-chip** half-perimeter wirelength (HPWL) to chip HPWL at that same minimum. At iteration 474 the regional rise was 0.019897, just below the 0.020 threshold. At 475 the rise was 0.026384, the overflow was 0.140380 (below the guard ceiling of 0.20), and chip HPWL was up 20.237% (above the guard threshold of 20%). Independent reconstruction found only region 69 met all three conditions. Its 33 members require 1,254 padded sites in a fence with 4,364 unblocked sites. The saved data gives no reason to enlarge that fence. The branch observer does not measure wirelength attributable to region 69.
+
+| Iteration | Top-level overflow | Whole-chip HPWL (million µm) |
+| ---: | ---: | ---: |
+| 0 | 0.2299 | 23.887 |
+| 100 | 0.8032 | 13.264 |
+| 200 | 0.8067 | 12.531 |
+| 475 | 0.7057 | 15.263 |
+
+At iteration 1 the congestion estimator requested density 1.3231 in region **200**, exceeding its 0.99 maximum. OpenROAD reverted the inflation and stopped that adjustment. Over the following iterations, the placer shortened nets by drawing cells together faster than it spread them across the available bins. As the density penalty rose, HPWL grew again and overflow fell slowly. At the guard, the top and 264 named groups were still active. Top-level overflow was seven times its 0.10 target. This interpretation follows the aggregate trajectory. The saved log has no intermediate per-net positions for attributing that movement to particular nets.
+
+**Proposal, pending approval.** Use the D124 input checkpoint and arguments, adding only `-init_density_penalty 0.00056` to the second global placement. The pinned default is 0.00008. OpenROAD scales the initial wirelength-to-density gradient ratio by this parameter. The proposed sevenfold increase is an **estimate** from the measured top-level penalty at iteration 200 divided by its initial value, `7.40e-12 / 1.06e-12 ≈ 7`. It tests whether applying more spreading force from the start avoids the early pileup. Compare overflow and HPWL at iterations 100 and 200 to the table. Acceptance still requires normal top-level and regional completion at the existing target and passing the placement audits. No placement was run for this diagnosis. [Pinned initialization](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L2643), [divergence guard](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L3239-L3246)
+
 ## Deviations from the brief
 
 OpenROAD also uses message ID `GPL-0051` to report routability inflation. The original driver's final initialization check treated all occurrences as evidence of quadratic initialization. The corrected read-only check matches the initialization message and iteration records. Two injected initialization markers were both rejected. The frozen driver used for the traversal is preserved alongside the results.
