@@ -227,6 +227,7 @@ active. D108 is the implementation authorization, not a change to the target.
 | **D121** | Qualify Tachyon OSS CVC for PLAN06 routed simulation | Approved 2026-11-28. Pin the simulator under its published electronic-design license and qualify it against observable GF180 SDF delay and timing-check controls before Round 3 uses it. Routed netlist, extraction and package-test acceptance remain in PLAN06. |
 | **D122** | Region 75 placement trial | Approved 2026-11-28. Run one additional global placement from D119. Fix the leaf and 32 sinks at the verified region 75 sites and retire its optimizer fence. Preserve the original distance and timing limits, other regions and D119 solver settings. Stop after placement and its audits. |
 | **D123** | Attribute placement wirelength growth | Approved 2026-11-28. Inspect the saved D122 run first. If its records lack per-net measurements, replay the same global-placement step once with a read-only observer. Use the D122 seed and solver settings, and stop at placement. |
+| **D124** | Incremental second global placement | Approved 2026-11-28. Run the second global-placement step once from D122 with only the native `-incremental` flag added. Check convergence and the output placement audits. |
 
 ## Risks and evidence still required
 
