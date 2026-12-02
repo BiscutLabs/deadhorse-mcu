@@ -31,6 +31,19 @@ proof debt live in [STATUS](STATUS.md) and the [PLAN03 report](tasks/reports/PLA
 
 ## One production top
 
+**One chip. FPGA and ASIC share the same functional RTL.** Both targets
+elaborate the same production SoC with the same features, widths, state
+machines, register map, and cycle-level behavior.
+
+Target-specific implementations are allowed only at named technology boundaries
+for SRAM, clock gates, clock sources, divider-output buffers, clock muxes, pads,
+analog macros, and scan cells. Select each implementation at elaboration or
+bind a same-named leaf module with the same ports. Both implementations must
+pass automated checks against the same written digital interface contract.
+
+FPGA-only debug instrumentation may observe existing signals. It must have no
+path back into functional logic and must preserve functional cycle timing.
+
 `DeadhorseSoc` contains every built production feature. `SocProduction` and
 `hw/top/reference/soc.yaml` are the single production configuration and map.
 No new opt-in profiles. Small named test configurations (minimal I0 boot,
