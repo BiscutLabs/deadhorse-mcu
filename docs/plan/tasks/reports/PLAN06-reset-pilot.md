@@ -6,7 +6,7 @@ Blocked at global placement. Retiring 40 fences reduced chip wirelength at match
 
 ## What changed
 
-The [checkpoint builder](../../../../tools/physical/plan06_reset_pilot.py) starts from D122 and applies the [reviewed 40-group candidate](PLAN06-reset-site-feasibility.md). It verifies the full output DEF against the original with exactly the approved edits. The [placement driver](../../../../tools/physical/plan06_incremental_place.py) binds execution to the independent seed receipt, the unchanged D126 solver argument list and the preflight receipt.
+The [checkpoint builder](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_reset_pilot.py) starts from D122 and applies the [reviewed 40-group candidate](PLAN06-reset-site-feasibility.md). It verifies the full output DEF against the original with exactly the approved edits. The [placement driver](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_incremental_place.py) binds execution to the independent seed receipt, the unchanged D126 solver argument list and the preflight receipt.
 
 ## Checks run
 

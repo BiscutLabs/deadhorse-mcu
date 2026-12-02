@@ -44,6 +44,18 @@ faults, conductor/cut geometry and supply shorts. None claims complete analog
 electrical qualification or whole-chip DRC. Exact final invocations and measured
 times are in the [T43 report](../../docs/plan/tasks/reports/T43.md).
 
+## Detailed routing of the POR macro
+
+Generate the routing LEF from the T43 macro views before using them in a new chip routing run.
+
+```sh
+python3 analog/physical/por_route_access.py --views build/t43/analog-abstract09 --output build/plan06/route-views/PorBrownoutMacro.lef
+```
+
+Use this LEF for the POR entry in the LibreLane macro configuration. Keep the T43 POR GDS, both supply ports and the LF macro views. The generator opens a narrow strip from each labelled signal to its nearer east or west edge. Within each strip it models the drawn metal and cuts. It exposes Metal5 as a pin only where a drawn Via4 joins the labelled Metal4 conductor, and rejects unexpected shapes in the strip.
+
+For a saved production placement, `openroad -python -exit tools/physical/update_por_abstract.py --state STATE --lef LEF --output DIR` writes a new checkpoint after checking the footprint, supply ports, signal bindings and placement. `ODB=DIR/chip_top.odb openroad -exit tools/physical/analog_pin_access.tcl` checks connected signal pins. Set `TEST_UNUSED=1` to exercise the unused LF ready and POR power-on status outputs through separate in-memory fixture nets. Restart global routing when the pin-access check passes because the LEF changes both terminal access and the local routing obstructions.
+
 ## PNP extraction correction
 
 `inputs.lock.json` pins the official primitive archive, unchanged Magic device

@@ -1,6 +1,6 @@
 # Status
 
-Single progress tracker. Last updated: 2026-11-29
+Single progress tracker. Last updated: 2026-12-02
 States: `[ ]` not started, `[~]` in progress, `[!]` blocked, `[x]` complete,
 `[-]` withdrawn.
 Decision checks record the user's approvals, not implementation completion.
@@ -126,18 +126,19 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | [x] | D113 | Reset physical contract and distribution | User-approved 2026-11-27; T44 pauses T37, preserves cohorts/core/FPU/interface behavior, qualifies resetless payload and local release distribution; six AON event inputs separately listed with all checks retained; baseline/final fast CI and zero class-C/reset-electrical failures required. T37 measures the tester release wait on its scan-inserted chip |
 | [x] | D114 | Alternate high-frequency clock and board strap | User-approved 2026-11-28. Reuse north sites 0/1, power-off selection and OSC_EN for the selected oscillator. T45 implementation and qualification tracked separately |
 | [x] | D115 | Accept T44 compact area and transfer outstanding timing | Round 2 owns non-USB class C repair. USB timing, placement and reset recovery are deferred and reported. See [T44](tasks/reports/T44.md). |
-| [x] | D116 | Batch physical work and separate design regression from provenance | Two chip runs maximum. S1/Q16 and T37 scope await user decisions. See [PLAN06](tasks/PLAN06-batched-physical.md). |
+| [x] | D116 | Batch physical work and separate design regression from provenance | Under D128 the two-run budget counts new whole-chip mappings. S1/Q16 and T37 scope await user decisions. See [PLAN06](tasks/PLAN06-batched-physical.md). |
 | [x] | D117 | Mode-specific strap checks | Approved. Preserve runtime GPIO1 data and event timing while qualifying the boot-sampled branch and dedicated selectors. |
 | [x] | D118 | Fast CI block mapping in Round 0 | Approved. Full-chip flow budget and batching remain as recorded in D116. |
 | [x] | D119 | Third global-placement attempt | Stopped at GPL-0307. [Third traversal](tasks/reports/PLAN06-third-traversal.md) |
 | [x] | D120 | Replay D119 to identify the failing region | Identified `p06_reset_75` at iteration 583. [Diagnostic report](tasks/reports/PLAN06-placement-replay.md) |
-| [x] | D121 | Pin and qualify OSS CVC for Round 3 | Build pinned. Production GF180 mux elaboration failed. Isolated flop and interconnect controls pass. [Qualification](tasks/reports/PLAN06-cvc.md). |
+| [x] | D121 | Pin and qualify OSS CVC for Round 3 | Retired by D128. Historical simulator qualification stopped at GF180 mux elaboration. [Qualification](tasks/reports/PLAN06-cvc.md). |
 | [x] | D122 | One region 75 placement attempt | Completed the authorized attempt. Region 324 triggered GPL-0307 at iteration 593. [Report](tasks/reports/PLAN06-region75-placement.md). |
 | [x] | D123 | Attribute chip-wide placement wirelength growth | Use the saved D122 evidence and, if necessary, one instrumented placement replay. |
 | [x] | D124 | Incremental second global placement | Approved one placement step and its output audits from the D122 checkpoint. |
 | [x] | D125 | Initial density penalty trial | Approved one incremental placement with `-init_density_penalty 0.00056` and the D124 audits. |
 | [x] | D126 | Wirelength feedback trial | Approved one incremental placement from the D125 input checkpoint with `-reference_hpwl 70000000`. |
 | [x] | D127 | Reset fence pilot | Approved one incremental placement with 40 fences retired and D126 solver settings. |
+| [x] | D128 | Unfenced placement, measured reset locality, functional routed simulation | D116 counts new mappings. D119–D127 placement experiments and CVC pursuit are retired. [Routed-chip report](tasks/reports/PLAN06-routed-chip.md). |
 
 ## Tasks
 
@@ -200,7 +201,7 @@ changes before T38 acceptance. No integration-stage exit is claimed.
 | [x] | T44 | [Reset timing and distribution](tasks/T44-reset-distribution.md) | Codex | D113/D115 | [Amended closeout](tasks/reports/T44.md#amended-closeout). Compact area accepted. Remaining non-USB class C, audit and electrical checks transfer to PLAN06. USB timing stays deferred. |
 | [x] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | Codex | D78/D114, T43 pad inventory | [Report](tasks/reports/T45.md). Both pad-selected sources passed UART boot, GPIO echo, USB descriptor, stopped-clock loss of VBUS, retained wake and warm reset. Matched SS/FF post-CTS screens found zero new failing endpoints in both AON modes. Routed margin and board electrical validation remain with physical bring-up. Scoped checks only |
 | [x] | T46 | [End-to-end GPIO and USB tests at the chip pads](tasks/T46-chip-pad-end-to-end.md) | Codex | T19/T36/T43 fixtures | [Report](tasks/reports/T46.md). Primary-clock UART recovery, GPIO echo and USB descriptor passed through the package pads after boot and restart. Independent replay and both fault controls passed. |
-| [!] | PLAN06 | [Batched physical qualification](tasks/PLAN06-batched-physical.md) | Codex | D115–D127, production mapping after T45 | [Round 0](tasks/reports/PLAN06-round0.md) passed fast design CI with 12 named deferrals. [Round 1](tasks/reports/PLAN06-round1.md) verified GPIO containment and exact production emission. [Round 2](tasks/reports/PLAN06-round2.md) stopped at GPL-0305 during placement. [Round 4](tasks/reports/PLAN06-round4.md) cleared that failure and verified preliminary reset placement. The [D119 third traversal](tasks/reports/PLAN06-third-traversal.md) stopped at GPL-0307. [Reduced region 75 experiments](tasks/reports/PLAN06-region75.md) did not reproduce the chip divergence. The [D120 diagnostic replay](tasks/reports/PLAN06-placement-replay.md) identified region 75 at iteration 583. [D122](tasks/reports/PLAN06-region75-placement.md) fixed that group at legal sites and stopped on region 324 at iteration 593. [D123](tasks/reports/PLAN06-wirelength.md) measures the per-net contributions across those iterations. [D124](tasks/reports/PLAN06-incremental-placement.md) diverged at iteration 475. [D125](tasks/reports/PLAN06-incremental-placement.md#d125-initial-density-penalty-trial) improved both overflow samples and diverged on region 286 at iteration 374. [D126](tasks/reports/PLAN06-incremental-placement.md#d126-wirelength-feedback-trial) reduced wirelength by 0.30% at matched overflow and diverged on the same region at iteration 451. [D127](tasks/reports/PLAN06-reset-pilot.md) retired 40 fences and reduced wirelength at matched overflow by 3.02%, then diverged on region 165. The fallback databases passed their placement audits. CTS, routing, signoff and routed package tests remain open. [D121 simulator qualification](tasks/reports/PLAN06-cvc.md) is blocked on the GF180 mux timing model. |
+| [!] | PLAN06 | [Batched physical qualification](tasks/PLAN06-batched-physical.md) | Codex | D115–D128, production mapping after T45 | D128 global placement and CTS completed. All signal nets have global guides. All 16 analog pins passed with a POR-only LEF correction. Global routing completed from post-CTS repair. The first routed GDS is available. Its ODB passes routing connectivity with 2,189 router markers. Paused by user during the second antenna repair. Both completed route databases and the detailed-routing input state are backed up on P:. [Current run](tasks/reports/PLAN06-routed-chip.md). Historical [Round 0](tasks/reports/PLAN06-round0.md), [Round 1](tasks/reports/PLAN06-round1.md), [Round 2](tasks/reports/PLAN06-round2.md) and [last fence experiment](tasks/reports/PLAN06-reset-pilot.md). |
 | [-] | S2 | Interconnect study | n/a | n/a | Withdrawn by D43 |
 | [x] | S3 | [Memory](tasks/S-spikes.md#s3-memory) | Codex | T02, T07, T08 | [Report](tasks/reports/S3.md): representative allocations/model checks and independent review pass; fast 29/29 with inherited T14 deferrals, full not run |
 | [ ] | S4 | [Latency/test](tasks/S-spikes.md#s4-latency-and-test-access) | unassigned | S1, T08, T09 | |
@@ -315,6 +316,16 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-12-02: Stopped the PLAN06 router and flow at user request. Verified both completed route checkpoints against their source files. The second antenna repair had no saved pass. [Checkpoint details](tasks/reports/PLAN06-routed-chip.md).
+- 2026-11-30: Resumed D128 at the analog pin-access stop. Test the saved macro locations before restarting routing.
+
+- 2026-11-29: D128 reached global routing with 37,167 units of overflow. Detailed routing stopped on POR macro pin access. The saved post-diode checkpoint and [measurements](tasks/reports/PLAN06-routed-chip.md) are available.
+- 2026-11-29: Approved routability-driven final placement after two in-placement rebuffering failures. Design repair, CTS, timing repair and extracted STA retain their checks.
+
+- 2026-11-29: The approved D128 one-net retry from the saved preliminary placement stopped on UART1 RX after a measured 10,248.05 s. [Experiment table and proposed restart](tasks/reports/PLAN06-routed-chip.md).
+
+- 2026-11-29: D128 ran from the original Round 2 PDN checkpoint. Preliminary placement converged. OpenROAD stopped on UART2 RX during second-pass rebuffering after a measured 10,435.16 s total. [Report and restart proposal](tasks/reports/PLAN06-routed-chip.md).
 
 - 2026-11-29: D127 stopped at iteration 550 on region 165 with top-level overflow 0.669682. The four seed and output audits passed. [Placement report](tasks/reports/PLAN06-reset-pilot.md).
 - 2026-11-29: [Read-only reset fence study](tasks/reports/PLAN06-reset-site-feasibility.md) found padded legal sites for 11,940 cells inside all 364 non-USB group bounds. The D122 checkpoint remains unchanged and global placement remains open.

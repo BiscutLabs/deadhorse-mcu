@@ -6,7 +6,7 @@ The replay identified `p06_reset_75` at iteration 583 as the sole region that tr
 
 ## What changed
 
-The [replay driver](../../../../tools/physical/plan06_placement_replay.py) loads the archived LibreLane `OpenROAD.GlobalPlacement` step and its six input views. It verifies the source checkpoint, timing constraints, invocation and tool identity. A [GDB observer](../../../../tools/physical/plan06_gpl_trace.py) reads the region, regional overflow and whole-chip half-perimeter wirelength (HPWL) at the point where the native solver takes the divergence branch. The [decoder](../../../../tools/physical/plan06_gpl_decode.py) independently reconstructs attribution from per-iteration native debug output. Neither observer changes the solver's decision.
+The [replay driver](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_placement_replay.py) loads the archived LibreLane `OpenROAD.GlobalPlacement` step and its six input views. It verifies the source checkpoint, timing constraints, invocation and tool identity. A [GDB observer](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_gpl_trace.py) reads the region, regional overflow and whole-chip half-perimeter wirelength (HPWL) at the point where the native solver takes the divergence branch. The [decoder](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_gpl_decode.py) independently reconstructs attribution from per-iteration native debug output. Neither observer changes the solver's decision.
 
 ## Checks run
 
@@ -21,7 +21,7 @@ python3 -m unittest discover -s tools/physical -p test_plan06_gpl_decode.py
 
 Preflight reached the solver command with the original libraries, ODB, SDC and arguments, then stopped before solver entry. The decoder tests exercise an unambiguous trigger, uncertainty at the rounding boundary, resets of the stored minimum, wrong group or HPWL, and incomplete or inconsistent observations.
 
-GDB 17.1 interprets the solver's fields using debug types built from the [pinned compiler, libraries and source headers](../../../../tools/physical/plan06_gpl_trace_types.lock.json). Rebuilding the debugger type information with `python3 tools/physical/plan06_gpl_trace_types.py --source <pinned-OpenROAD-checkout>` reproduced the qualified object hash. The running solver is the original executable. A mismatched type object was rejected before launch.
+GDB 17.1 interprets the solver's fields using debug types built from the [pinned compiler, libraries and source headers](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_gpl_trace_types.lock.json). Rebuilding the debugger type information with `python3 tools/physical/plan06_gpl_trace_types.py --source <pinned-OpenROAD-checkout>` reproduced the qualified object hash. The running solver is the original executable. A mismatched type object was rejected before launch.
 
 On the unchanged reduced fixture, debugger measurements matched all three named region completions and yielded zero divergence events. In a separate copy of that fixture, a test-only debugger set four prescribed values to exercise the actual warning branch. The observer recorded the correct group, iteration and all four values, and propagated the solver's failing exit code. Only the read-only observer was used on the production replay. See `build/plan06/branch-observer01/result.json`.
 

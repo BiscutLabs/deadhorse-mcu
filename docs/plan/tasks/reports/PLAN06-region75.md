@@ -6,7 +6,7 @@ Region `p06_reset_75` converged in all four reduced experiments. None reproduced
 
 ## What changed
 
-The [extractor](../../../../tools/physical/plan06_region_clip.py) reads the authenticated preliminary-placement ODB from the [third traversal](PLAN06-third-traversal.md). It preserves cells wholly inside a window around the target fence, including their masters, initial positions, orientations, connected signal pins and in-window group memberships. It clips rows, tracks and neighboring fences at the window edge. Site and rail phases come from the source. The target fence, reset leaf and all its sinks lie inside both windows.
+The [extractor](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_region_clip.py) reads the authenticated preliminary-placement ODB from the [third traversal](PLAN06-third-traversal.md). It preserves cells wholly inside a window around the target fence, including their masters, initial positions, orientations, connected signal pins and in-window group memberships. It clips rows, tracks and neighboring fences at the window edge. Site and rail phases come from the source. The target fence, reset leaf and all its sinks lie inside both windows.
 
 The rest of the chip is approximated. For each cut net, pins beyond the window are represented by directional extrema projected onto distinct perimeter track/layer sites. Nets outside the window do not participate in its wirelength objective. Power distribution and production STA are outside the fixture. To test sensitivity to cropping, each window was placed with two treatments of adjacent fence fragments containing no retained member. One omitted those fragments, the other reserved their footprint as a placement blockage.
 
@@ -36,7 +36,7 @@ Measured by the commands above. Halo values are requested distances, rounded dow
 | 96 µm | omit | 1,197 | 2,991 | Placement completed | 113.099 µm | 3.22 s | `clip96-01` |
 | 96 µm | reserve | 1,197 | 2,830 | `GPL-0305` invalid gradient | Unavailable | 7.83 s | `clip96-02` |
 
-The [ODB audit](../../../../tools/physical/plan06_region_clip_audit.py) measured the original leaf plus 32 sinks on 73 incident signal nets in each fixture. The source distance limit is 198.800 µm. The smaller and larger windows use 367 and 1,334 virtual terminals respectively. The two invalid-gradient stops occurred after region 75 completed. The last still-active named regions printed were the clipped neighbors `p06_reset_323` and `p06_reset_288`, respectively.
+The [ODB audit](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_region_clip_audit.py) measured the original leaf plus 32 sinks on 73 incident signal nets in each fixture. The source distance limit is 198.800 µm. The smaller and larger windows use 367 and 1,334 virtual terminals respectively. The two invalid-gradient stops occurred after region 75 completed. The last still-active named regions printed were the clipped neighbors `p06_reset_323` and `p06_reset_288`, respectively.
 
 The following measurements compare the same optimizer iterations. HPWL is the half-perimeter wirelength of the entire design being placed. Each percentage is estimated as `100 × (HPWL at 580 / HPWL at 470 − 1)` from the corresponding log. The divergence check uses the wirelength at a region's own minimum overflow, so this two-sample comparison describes the trajectories only.
 

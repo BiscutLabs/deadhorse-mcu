@@ -6,7 +6,7 @@ Blocked. D124 diverged at iteration 475. D125 and [D126](#d126-wirelength-feedba
 
 ## What changed
 
-The [step driver](../../../../tools/physical/plan06_incremental_place.py) authenticates the D122 checkpoint and the original step configuration. It checks the native argument list before appending `-incremental`. The step uses the same OpenROAD executable, placement constraints, debug logging and divergence observer as D122.
+The [step driver](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_incremental_place.py) authenticates the D122 checkpoint and the original step configuration. It checks the native argument list before appending `-incremental`. The step uses the same OpenROAD executable, placement constraints, debug logging and divergence observer as D122.
 
 ## Checks run
 
@@ -102,7 +102,7 @@ openroad -no_init -python -exit tools/physical/plan06_round2_regions.py verify -
 
 ### Why region 286 stopped D125
 
-Measured with `python3 tools/physical/plan06_density_feedback.py` against both archived native logs, using the D125 checkout `6c9e651` and OpenROAD `dcf36133`. The [reader](../../../../tools/physical/plan06_density_feedback.py) verifies both log digests and matches the debug fields to the named regional samples. The exact D125 rise at the trigger uses the unrounded values in `build/plan06/d125-placement01/place/branch.jsonl`. The guard compares chip-wide HPWL at the current step with chip-wide HPWL at **that region's** lowest tracked overflow. Its other two tests use the region's own overflow. Top-level overflow does not enter the guard for region 286. [Pinned guard](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L3239-L3246)
+Measured with `python3 tools/physical/plan06_density_feedback.py` against both archived native logs, using the D125 checkout `6c9e651` and OpenROAD `dcf36133`. The [reader](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_density_feedback.py) verifies both log digests and matches the debug fields to the named regional samples. The exact D125 rise at the trigger uses the unrounded values in `build/plan06/d125-placement01/place/branch.jsonl`. The guard compares chip-wide HPWL at the current step with chip-wide HPWL at **that region's** lowest tracked overflow. Its other two tests use the region's own overflow. Top-level overflow does not enter the guard for region 286. [Pinned guard](https://github.com/The-OpenROAD-Project/OpenROAD/blob/dcf36133a369abc8f3c5e5738cd4d82e4903c0e0/src/gpl/src/nesterovBase.cpp#L3239-L3246)
 
 | Measured at iteration 374 unless indicated | D124 | D125 |
 | --- | ---: | ---: |

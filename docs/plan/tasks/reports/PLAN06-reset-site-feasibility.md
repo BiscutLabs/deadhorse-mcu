@@ -6,7 +6,7 @@ The D122 input database has enough legal row sites for every non-USB reset-group
 
 ## What changed
 
-The [read-only site checker](../../../../tools/physical/plan06_reset_sites.py) reads the authenticated D122 ODB and reset manifest. It reserves each unrelated placed instance, fixed obstacle, blockage and the existing padding around the 40 prior locks. For each group it assigns the leaf first, then its sinks, to the nearest available padded sites to their saved locations. It checks membership, row site, orientation, supply and well connections, and the original leaf-to-sink distance limit. All candidate coordinates are written to JSON under `build/`.
+The [read-only site checker](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_reset_sites.py) reads the authenticated D122 ODB and reset manifest. It reserves each unrelated placed instance, fixed obstacle, blockage and the existing padding around the 40 prior locks. For each group it assigns the leaf first, then its sinks, to the nearest available padded sites to their saved locations. It checks membership, row site, orientation, supply and well connections, and the original leaf-to-sink distance limit. All candidate coordinates are written to JSON under `build/`.
 
 ## Checks run
 

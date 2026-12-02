@@ -22,7 +22,7 @@ python3 tools/physical/plan06_round2_flow.py \
 
 The dry review compared all six checkpoint views and checked that the saved state exactly matched the failed step's input. It checked that every later physical stage returns to the base config and that six altered restart bindings were rejected. The prior failure and preliminary placement measurements are in [Round 4](PLAN06-round4.md).
 
-The [argument check](../../../../tools/physical/plan06_phi.py) replayed the pinned LibreLane Tcl and OpenROAD option parser up to the solver boundary. The live command then confirmed the same change. The tool versions were LibreLane 3.1.0.dev3 and OpenROAD `dcf36133a369abc8f3c5e5738cd4d82e4903c0e0`. The independent review receipt SHA-256 is `930fc7385cdea68898b7fb30063e94cdf34ce13ca2db5ac19fcf8b08f1f40c5d`.
+The [argument check](https://github.com/BiscutLabs/deadhorse-mcu/blob/a10241ac7cde21446756c9f51ac758d8d8f0281c/tools/physical/plan06_phi.py) replayed the pinned LibreLane Tcl and OpenROAD option parser up to the solver boundary. The live command then confirmed the same change. The tool versions were LibreLane 3.1.0.dev3 and OpenROAD `dcf36133a369abc8f3c5e5738cd4d82e4903c0e0`. The independent review receipt SHA-256 is `930fc7385cdea68898b7fb30063e94cdf34ce13ca2db5ac19fcf8b08f1f40c5d`.
 
 ```text
 + global_placement -density 0.35 -routability_driven -max_phi_coef 1.02 -pad_right 0 -pad_left 0 -init_wirelength_coef 0.25
