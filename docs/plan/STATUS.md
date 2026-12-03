@@ -1,6 +1,6 @@
 # Status
 
-Single progress tracker. Last updated: 2026-12-02
+Single progress tracker. Last updated: 2026-12-03
 States: `[ ]` not started, `[~]` in progress, `[!]` blocked, `[x]` complete,
 `[-]` withdrawn.
 Decision checks record the user's approvals, not implementation completion.
@@ -148,7 +148,7 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | State | ID | Scope | Owner | Evidence |
 | --- | --- | --- | --- | --- |
 | [x] | FWPLAN | [Stallion flight firmware plan and hand-off briefs](17-flight-firmware.md) | Codex | [Report](tasks/reports/FWPLAN.md). FW9 and FW10 approved. Fast CI passed its active checks; see the report for deferrals. |
-| [ ] | F01 | [Prove timing, RAM and sustained storage](tasks/F01-resource-proof.md) | — | Unassigned |
+| [!] | F01 | [Prove timing, RAM and sustained storage](tasks/F01-resource-proof.md) | Codex | [Acceptance attempt](tasks/reports/F01.md#full-acceptance-attempt-2026-12-02-to-2026-12-03). FPGA transfer bound 145.125 µs. Startup fixture failed SRAM reserve. Complete workload, hardware fixtures and durable readback open. Full repository CI stopped at USB. |
 | [ ] | F02 | [Build the independent Stallion model and replay suite](tasks/F02-plant-replay.md) | — | Unassigned |
 | [ ] | F03 | [Integrate scheduled I/O on the production HAL](tasks/F03-runtime-drivers.md) | — | Unassigned |
 | [ ] | F04 | [Qualify estimation, control and nine outputs](tasks/F04-estimation-control.md) | — | Unassigned |
@@ -336,6 +336,14 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-12-03: F01 acceptance rerun on the Nexys Video and production RTL. The sampled transfer deadlines and diagnostic A/B/golden boots passed. Both startup-fixture links failed the SRAM reserve. Full CI stopped at USB timing and packet qualification after 15 stages passed their active checks. F01 remains blocked. [Run details](tasks/reports/F01.md#full-acceptance-attempt-2026-12-02-to-2026-12-03)
+
+- 2026-12-02: Two qualified bench images cold-booted the fixed-point workload on the physical Nexys Video. Starting SPI before RX descriptor programming reduced the maximum software-observed transfer bound from 151.625 to 145.125 µs across six reads per image. Bench04 remains loaded. F01 end-to-end acceptance is blocked by the missing fixtures and recorder.
+
+- 2026-12-02: F01 retained the failed simultaneous-launch runs. Separating timer events for recording and IMU acquisition met the sampled RTL transfer deadline in all three profiles, including 1 kHz I/O with 500 Hz float control. COM3 verified the physical ROM and staging RAM. Owner approved a bench-only read-only flash fixture and confirmed that external recording media are unavailable.
+
+- 2026-12-02: Started F01 from ffe322d. Reproduce the historical memory fixture in the pinned environment before placement of the three flight profiles.
 
 - 2026-12-02: FWPLAN documentation verified. FW9 and FW10 are recorded; application qualification remains with F01–F08.
 

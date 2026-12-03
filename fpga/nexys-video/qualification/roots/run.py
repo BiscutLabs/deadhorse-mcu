@@ -12,25 +12,23 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from check import digest, rows
+from check import digest, reset_rows, rows
 
 
-def expected_rows():
+def expected_rows(actual):
     reset = "core/soc/resetDomains/"
     pin = reset + "pin/"
     ar = pin + "ar/second_reg/C"
     br = pin + "br/second_reg/C"
-    por = "core/soc/por/released_reg/C"
     return {
         ("aon", "main8", "CDC-1", br, pin + "ba/metastable_reg/D"),
         ("main8", "aon", "CDC-1", ar, pin + "ab/metastable_reg/D"),
-        ("por", "main8", "CDC-10", por, pin + "ar/first_reg/CLR"),
-        ("por", "aon", "CDC-10", por, pin + "br/first_reg/CLR"),
         ("aon", "mmcm48", "CDC-10", br, "core/soc/clocks/dividerRelease/metastable_reg/D"),
         ("aon", "mmcm48", "CDC-10", br, "osc_enable_meta_reg/D"),
         ("aon", "main8", "CDC-10", reset + "released_consumerAon_aonConsumerRelease/release_stage_1_reg/C",
          reset + "released_warmMain_r/first_reg/D"),
-    }
+    } | reset_rows(actual, {("main8", "CDC-10", pin + "ar/first_reg/CLR"),
+                            ("aon", "CDC-10", pin + "br/first_reg/CLR")})
 
 
 def main():
@@ -64,9 +62,10 @@ def main():
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(job, ["structure", *(str(i) for i in range(6))]))
-    expected = expected_rows()
+    actual = rows(work / "structure" / "cdc.rpt")
+    expected = expected_rows(actual)
     destinations = {r[-1] for r in expected}
-    audited = {r for r in rows(work / "structure" / "cdc.rpt") if r[-1] in destinations}
+    audited = {r for r in actual if r[-1] in destinations}
     if audited != expected:
         raise ValueError(f"Root CDC inventory differs: added={audited-expected}; missing={expected-audited}")
     if {str(p): digest(p) for p in inputs} != hashes:

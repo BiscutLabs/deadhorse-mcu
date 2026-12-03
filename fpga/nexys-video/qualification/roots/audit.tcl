@@ -180,6 +180,28 @@ if {$mode eq "structure"} {
     puts $evidence "threshold\tphase\tendpoint\tanalysis\tlaunch\tsource_clock\tdestination_clock\trequirement_ns\tslack_ns"
     foreach value {0 1} {
         set_case_analysis $value $threshold
+        # The CPU button releases on its falling Q; POR releases on its rising Q.
+        # Both deassert the physical CLR. Exhaust both launches before using
+        # whichever representative report_cdc names for this clock pair.
+        foreach {branch destination} {ar main8 br aon} {
+            set ep [one_pin $pin/$branch/first_reg/CLR]
+            foreach {reg edge} [list $cpu -fall_through $por -rise_through] {
+                set launch [one_pin $reg/C]
+                foreach delay {min max} {
+                    set p [get_timing_paths -quiet -from $launch $edge [one_pin $reg/Q] \
+                        -fall_to $ep -delay_type $delay -max_paths 1]
+                    if {[llength $p] != 1 || [get_property STARTPOINT_PIN $p] ne $launch ||
+                        [get_property ENDPOINT_PIN $p] ne $ep ||
+                        [get_property STARTPOINT_CLOCK $p] ne "por" ||
+                        [get_property ENDPOINT_CLOCK $p] ne $destination ||
+                        [get_property EXCEPTION $p] ne "" || [get_property SLACK $p] < 0} {
+                        error "Unqualified reset release $launch -> $ep ($value/$mode/$delay)"
+                    }
+                    puts $evidence [join [list $value $mode $ep cause_$delay $launch por $destination \
+                        [get_property REQUIREMENT $p] [get_property SLACK $p]] "\t"]
+                }
+            }
+        }
         # A brownout asserting POR asynchronously clears BR. This independently
         # forces the oscillator ON. Three parallel paths also force ON, but
         # can arrive later. Time the controlling path for either brown-button

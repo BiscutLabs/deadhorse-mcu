@@ -40,8 +40,20 @@ def rows(report):
     return found
 
 
-def sram_rows(pins):
+def reset_rows(actual, targets):
+    """Match the reported physical launch after both independent reset causes passed their gate."""
+    causes = {POR + "released_reg/C", "button[0].stable_reg/C"}
+    endpoints = {end for _, _, end in targets}
+    matches = [row for row in actual if row[0] == "por" and row[4] in endpoints]
+    if (len(matches) != len(targets) or {(r[1], r[2], r[4]) for r in matches} != targets or
+            any(r[3] not in causes for r in matches)):
+        raise ValueError("Missing, duplicate or unverified reset launch in routed CDC inventory")
+    return set(matches)
+
+
+def sram_rows(pins, actual):
     expected = set()
+    reset_targets = set()
     for pin in pins:
         main = re.fullmatch(r"core/soc/digital/memory/outputs_memory(?:_[1-3])?/memory_ext/[^/]+/(DP|SP)\.(HIGH|LOW)/WE", pin)
         retained = re.fullmatch(r"core/soc/digital/subsystem/retained/memory/memory_ext/[^/]+/(DP|SP)\.(HIGH|LOW)/WE", pin)
@@ -51,8 +63,9 @@ def sram_rows(pins):
             clock, src, dest = "main8", "core/soc/digital/subsystem/debugger/dm/i_dm_csrs/dmcontrol_q_reg[ndmreset]/C", "aon"
         else:
             raise ValueError(f"Unreviewed physical write-enable {pin}")
-        expected.update({(clock, dest, "CDC-13", src, pin),
-                         ("por", dest, "CDC-13", POR + "released_reg/C", pin)})
+        expected.add((clock, dest, "CDC-13", src, pin))
+        reset_targets.add((dest, "CDC-13", pin))
+    expected.update(reset_rows(actual, reset_targets))
     if len(expected) != 9216:
         raise ValueError("Incomplete physical SRAM inventory")
     return expected
@@ -118,7 +131,7 @@ def run(checkpoint, build_report, out):
             return por_rows()
         if name == "sram":
             command([sys.executable, HERE / "sram_qualify.py", checkpoint, out / name], "sram.log")
-            return sram_rows((out / "write-enables.txt").read_text().splitlines())
+            return sram_rows((out / "write-enables.txt").read_text().splitlines(), actual)
         command([sys.executable, HERE / name / "run.py", checkpoint, out / name], name + ".log")
         return {tuple(row) for row in json.loads((out / name / "covered.json").read_text())}
 
