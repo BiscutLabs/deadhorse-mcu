@@ -76,7 +76,8 @@ FW9 selects an external durable recorder on the third application UART. The
 other two UARTs serve CRSF and GPS. The S3 separate-CS QSPI logging model is
 historical sizing evidence. Boot and cold reads still use QSPI.
 At the assumed 64-byte record size and 1 kHz cadence, ten minutes requires
-38.4 MB before framing. Qualify the recorder under concurrent control and sensor
+38.4 MB before framing. For prototype evidence use the workstation UART sink and a recorder model.
+F08 qualifies the physical recorder under concurrent control and sensor
 load, then verify all 600,000 records by sequence and CRC from its persistent
 medium after flush and power-cycle. Count overflow while control continues.
 See the [flight firmware plan](17-flight-firmware.md#memory-boot-and-storage).

@@ -12,9 +12,9 @@ Implement the selected estimator, cascaded controllers, navigation and transitio
 
 ## Acceptance
 
-Compare finite precision to independent high-precision reference at limits, biases and saturation. Freeze numeric/flight tolerances first. In SIL, test wind and uncertain airspeed, back-transition and stale GPS. On RTL measure per-mode worst time, no integrator windup or stale partial publication. Capture nine physical outputs, PWM 1–2 ms/50–333 Hz/≤1 µs resolution and R-CTL-5 tolerance; DShot300 requires bit waveform and CRC evidence if selected. Inject mixer sign fault and mixed epochs.
+Compare finite precision to independent high-precision reference at limits, biases and saturation. Freeze numeric/flight tolerances first. In SIL, test wind and uncertain airspeed, back-transition and stale GPS. On RTL measure per-mode worst time, no integrator windup or stale partial publication. Decode all nine production timer outputs at RTL pins or through an FPGA capture fixture. Verify PWM 1–2 ms/50–333 Hz/≤1 µs resolution and R-CTL-5 tolerance; DShot300 requires bit waveform and CRC evidence if selected. Inject mixer sign fault and mixed epochs.
 
-Proposed acceptance entry point (future, unverified): `python tools/env/run.py run -- python dv/flight/check.py --task F04 --output build/flight/F04`. The assigned task supplies its runnable checks and machine-readable evidence, including hardware capture IDs where applicable. An unavailable physical target remains open. Record commands, source revision, configuration, measured or estimated numbers and all negative controls in the task report.
+Proposed acceptance entry point (future, unverified): `python tools/env/run.py run -- python dv/flight/check.py --task F04 --output build/flight/F04`. The assigned task supplies its runnable checks and machine-readable evidence, including hardware capture IDs where applicable. Record unavailable physical-device checks in F08. Prototype acceptance uses the capable targets specified above. Record commands, source revision, configuration, measured or estimated numbers and all negative controls in the task report.
 
 ## Stop conditions
 

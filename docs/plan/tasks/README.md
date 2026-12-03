@@ -103,18 +103,18 @@ T31 is withdrawn. D18 and chip-to-chip work remain deferred.
 
 ## Stallion flight firmware
 
-F01 measures fit before implementation commitments. Effort estimates assume one engineer with access to the listed fixtures. The [flight plan](../17-flight-firmware.md) contains the budgets and outstanding decisions.
+F01 measures fit before implementation commitments. F01–F07 use simulated inputs and the Nexys Video, with production RTL covering unwired interfaces. F08 collects physical qualification as equipment becomes available. Effort estimates assume one engineer. The [flight plan](../17-flight-firmware.md) contains the budgets and outstanding decisions.
 
 | Brief | Depends on | Estimated engineer-days |
 | --- | --- | ---: |
-| [F01 Prove timing, RAM and sustained storage](F01-resource-proof.md) | Assignment; FW9/FW10 planning directions approved | 4–7 |
+| [F01 Prove firmware timing, RAM and recorder throughput](F01-resource-proof.md) | Assignment; FW9/FW10 planning directions approved | 4–7 |
 | [F02 Build the independent Stallion model and replay suite](F02-plant-replay.md) | F01 for firmware use | 4–7 |
 | [F03 Integrate scheduled I/O on the production HAL](F03-runtime-drivers.md) | F01 | 5–8 |
 | [F04 Qualify estimation, control and nine outputs](F04-estimation-control.md) | F01–F03 | 6–10 |
 | [F05 Qualify failsafes, calibration and recovery](F05-safety-config-storage.md) | F01, F03, F04 | 4–7 |
 | [F06 Qualify ground-only dormant and wake](F06-dormant-watcher.md) | F01, F03, F05 | 2–4 |
-| [F07 Close FPGA HIL and real peripheral bench tests](F07-fpga-hil.md) | F02–F05, F06 for dormant | 4–7 |
-| [F08 Qualify silicon and expand the flight envelope](F08-silicon-flight.md) | F01–F07, silicon and site release | 3–6 plus weather/site windows |
+| [F07 Verify flight behavior on FPGA with simulated inputs](F07-fpga-hil.md) | F02–F05, F06 for dormant | 4–7 |
+| [F08 Qualify silicon and expand the flight envelope](F08-silicon-flight.md) | F01–F07; equipment by bench, silicon and flight stage | 3–6 plus weather/site windows |
 
 ## Writing a new brief
 

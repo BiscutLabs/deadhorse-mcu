@@ -26,4 +26,4 @@ None in scope. FW9 and FW10 record user approvals on 2026-12-02. The stack, loop
 
 ## Open issues
 
-The ≥4 MHz SPI requirement remains open on the existing 1.333 MHz port. F01, F03 and F07 must time the 14-byte read against <150 µs under concurrent load. The recorder model, medium and wiring await qualification. F01, F05 and F07 must establish gap-free durable media readback and continued control deadlines. Other F01 work includes cold placement, boot integrity and memory fit.
+The ≥4 MHz SPI requirement remains open on the existing 1.333 MHz port. F01, F03 and F07 must time the 14-byte read against <150 µs under concurrent load. The recorder model, medium and wiring await qualification. The original plan assigned physical readback to F01/F05/F07. FW13 subsequently assigned wire capture, modeled persistence and digital deadlines to the prototype phase, with real-media readback in F08. Other F01 work includes cold placement, boot integrity and memory fit.

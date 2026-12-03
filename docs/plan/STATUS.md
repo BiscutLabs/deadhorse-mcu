@@ -148,13 +148,13 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | State | ID | Scope | Owner | Evidence |
 | --- | --- | --- | --- | --- |
 | [x] | FWPLAN | [Stallion flight firmware plan and hand-off briefs](17-flight-firmware.md) | Codex | [Report](tasks/reports/FWPLAN.md). FW9 and FW10 approved. Fast CI passed its active checks; see the report for deferrals. |
-| [!] | F01 | [Prove timing, RAM and sustained storage](tasks/F01-resource-proof.md) | Codex | [Acceptance attempt](tasks/reports/F01.md#full-acceptance-attempt-2026-12-02-to-2026-12-03). FPGA transfer bound 145.125 µs. Startup fixture failed SRAM reserve. Complete workload, hardware fixtures and durable readback open. Full repository CI stopped at USB. |
+| [~] | F01 | [Prove firmware timing, RAM and recorder throughput](tasks/F01-resource-proof.md) | Codex | FW13 allows simulated inputs on the FPGA and production RTL. Integrated resource and timing evidence remains open. [Report](tasks/reports/F01.md) |
 | [ ] | F02 | [Build the independent Stallion model and replay suite](tasks/F02-plant-replay.md) | — | Unassigned |
 | [ ] | F03 | [Integrate scheduled I/O on the production HAL](tasks/F03-runtime-drivers.md) | — | Unassigned |
 | [ ] | F04 | [Qualify estimation, control and nine outputs](tasks/F04-estimation-control.md) | — | Unassigned |
 | [ ] | F05 | [Qualify failsafes, calibration and recovery](tasks/F05-safety-config-storage.md) | — | Unassigned |
 | [ ] | F06 | [Qualify ground-only dormant and wake](tasks/F06-dormant-watcher.md) | — | Unassigned |
-| [ ] | F07 | [Close FPGA HIL and real peripheral bench tests](tasks/F07-fpga-hil.md) | — | Unassigned |
+| [ ] | F07 | [Verify flight behavior on FPGA with simulated inputs](tasks/F07-fpga-hil.md) | — | Unassigned |
 | [ ] | F08 | [Qualify silicon and expand the flight envelope](tasks/F08-silicon-flight.md) | — | Unassigned |
 
 Approved and open application decisions are in the [flight decision table](17-flight-firmware.md#decisions-for-the-user). Q16 remains open.
@@ -336,6 +336,8 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-12-03: Approved FW13. Simulated inputs and Nexys Video runs count for F01–F07, with production RTL peers covering unwired interfaces. F08 owns physical recorder, sensor, actuator and packaged-silicon qualification. F01 is active on the integrated firmware resource proof.
 
 - 2026-12-03: F01 acceptance rerun on the Nexys Video and production RTL. The sampled transfer deadlines and diagnostic A/B/golden boots passed. Both startup-fixture links failed the SRAM reserve. Full CI stopped at USB timing and packet qualification after 15 stages passed their active checks. F01 remains blocked. [Run details](tasks/reports/F01.md#full-acceptance-attempt-2026-12-02-to-2026-12-03)
 

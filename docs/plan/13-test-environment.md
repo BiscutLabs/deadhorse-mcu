@@ -56,13 +56,13 @@ in RISCay-MCU.
 
 ## 4. One test body, four targets
 
-System-level tests are written once and run on four targets.
+System-level tests share a scenario across four target adapters. For flight firmware, run each assertion on a capable target in the current phase. Packaged-silicon replay belongs to F08.
 
 | Target | What it is | Used for |
 | --- | --- | --- |
 | RTL simulation | The emitted design in a compiled simulator | The reference; every change |
 | Fast model | An instruction-level model of the chip with peripheral models | Firmware development, long scenarios |
-| FPGA | The same RTL on the prototype board | Real-time behaviour, real actuators and sensors |
+| FPGA | The same RTL on the prototype board | Real-time firmware with simulated I/O, plus physical devices when available |
 | Silicon | The chip on its bring-up board | Bring-up, characterisation |
 
 How:
@@ -93,7 +93,9 @@ outside the chip:
   Holybro M10 GPS and RP3 V2 CRSF receiver on two UARTs, boot flash on QSPI,
   and the durable flight recorder on the third application UART. Exercise
   recorder backpressure and power loss, then compare records read from its
-  persistent medium against the independently expected sequence and CRC.
+  modeled persistent store against the independently expected sequence and CRC.
+  For flight firmware, FW13 accepts J13 wire capture and production RTL bus
+  peers during prototyping. F08 repeats persistence checks on real media.
 - **Actuator checkers** on the nine outputs. They decode servo and ESC PWM
   and DShot frames, check pulse width, bit timing, frame checksum and that
   publication is atomic and each channel updates at its own frame boundary, and feed the decoded commands to the
