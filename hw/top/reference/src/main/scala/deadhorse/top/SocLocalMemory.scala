@@ -15,7 +15,8 @@ class SocLocalMemory(description: SocDescription, romImage: String,
                      banks: Int = 4, readLatency: Int = 1,
                      ramImages: Seq[String] = Seq.empty, dmaEnabled: Boolean = false,
                      xipEnabled: Boolean = false, debugEnabled: Boolean=false,
-                     sramTarget: SramTarget=SramTarget.Model,bistEnabled: Boolean=false) extends RawModule {
+                     sramTarget: SramTarget=SramTarget.Model,bistEnabled: Boolean=false,
+                     fpgaInhibit: Boolean=false) extends RawModule {
   private val romRegion = description.region("boot_rom")
   private val ramRegion = description.region("performance_sram")
   require(banks >= 1 && isPow2(banks) && ramRegion.size % (4 * banks) == 0)
@@ -32,6 +33,7 @@ class SocLocalMemory(description: SocDescription, romImage: String,
   val epochReady = IO(Output(Bool()))
   val testPort=if(bistEnabled) Some(IO(Flipped(new SramPort(12)))) else None
   val testOwn=if(bistEnabled) Some(IO(Input(Bool()))) else None
+  val fpgaWritePermit = if (fpgaInhibit) Some(IO(Input(Bool()))) else None
   protected def returned(value: UInt): UInt = value
   protected def instructionValid(value: Bool): Bool = value
   protected def xipResponseAllowed(ready: Bool): Bool = ready
@@ -133,7 +135,8 @@ class SocLocalMemory(description: SocDescription, romImage: String,
     val testBank=if(banks==1) 0.U else testWord(bankBits-1,0)
     val outputs = (0 until banks).map { index =>
       val memory=Module(new SramWordBank((ramRegion.size/(4*banks)).toInt,sramTarget,
-        if(ramImages.nonEmpty) Some(ramImages(index)) else None))
+        if(ramImages.nonEmpty) Some(ramImages(index)) else None, fpgaInhibit))
+      memory.fpgaWritePermit.foreach(_ := fpgaWritePermit.get)
       memory.clk:=clk
       memory.port.enable:=Mux(testing,testPort.map(_.enable).getOrElse(false.B) && testBank===index.U,
         serviceReset_n && fire && ramHit && !invalid && bankIndex===index.U)

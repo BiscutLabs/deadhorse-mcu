@@ -33,7 +33,7 @@ class OscClockReset(target: ClockGateTarget=ClockGateTarget.Model,consolidated: 
   bootstrap.selectExternal:=aonClockSelect;bootstrap.bypassPor:=porBypass
   aonClock:=bootstrap.aonClock;aonReset_n:=bootstrap.aonReset_n
   coldReset_n:=bootstrap.coldReset_n;warmReset_n:=bootstrap.warmReset_n
-  val divider=Module(new OscDivider)
+  val divider=Module(new OscDivider(fpgaOutput = target == ClockGateTarget.Fpga))
   // The divider consumes reset as DATA to finish a high phase. Synchronize
   // both transitions; an asynchronously asserting ResetRelease output would
   // still be asynchronous data at this boundary. These synchronizer flops

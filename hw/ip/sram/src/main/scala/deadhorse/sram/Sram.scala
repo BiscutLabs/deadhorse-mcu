@@ -32,10 +32,13 @@ class Gf180Sram(functionalModel: Boolean=false,depth: Int=1024) extends BlackBox
 /** Independent masked word model or four byte-wide hard macros. Test fixtures
   * may use other depths/preload; the ASIC binding requires a physical row bank.
   * Reset belongs to the port owner, never to the SRAM contents. */
-class SramWordBank(depth: Int=1024,target: SramTarget=SramTarget.Model,image: Option[String]=None) extends RawModule {
+class SramWordBank(depth: Int=1024,target: SramTarget=SramTarget.Model,image: Option[String]=None,
+                   fpgaInhibit: Boolean=false) extends RawModule {
   require(depth>1)
   require(target==SramTarget.Model || Set(512,1024).contains(depth) && image.isEmpty)
   val clk=IO(Input(Clock()));val port=IO(Flipped(new SramPort(log2Ceil(depth))))
+  require(!fpgaInhibit || target == SramTarget.Model)
+  val fpgaWritePermit = if (fpgaInhibit) Some(IO(Input(Bool()))) else None
   protected def lane(index: Int): Int=index
   val physical=if(target==SramTarget.Model) Seq.empty else
     (0 until 4).map(_=>Module(new Gf180Sram(target==SramTarget.VendorSimulation,depth)))
@@ -43,8 +46,9 @@ class SramWordBank(depth: Int=1024,target: SramTarget=SramTarget.Model,image: Op
     withClock(clk) {
       val memory=SyncReadMem(depth,Vec(4,UInt(8.W)))
       image.foreach(loadMemoryFromFileInline(memory,_))
+      val mask = fpgaWritePermit.map(permit => port.mask & Fill(4, permit)).getOrElse(port.mask)
       val raw=memory.readWrite(port.address,port.data.asTypeOf(Vec(4,UInt(8.W))),
-        port.mask.asBools,port.enable,port.write).asUInt
+        mask.asBools,port.enable,port.write).asUInt
       // Model Q holding across writes/disabled cycles without initializing RAM.
       val read=RegNext(port.enable && !port.write)
       val held=Reg(UInt(32.W));when(read) {held:=raw}

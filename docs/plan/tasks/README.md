@@ -66,6 +66,7 @@ checkpoints; current progress and evidence live only in STATUS.
 | T44 | [Reset timing and distribution](T44-reset-distribution.md) | D113/D115 | [Closed under amended acceptance](reports/T44.md#amended-closeout). PLAN06 owns non-USB follow-through. |
 | T45 | [Alternate 48 MHz clock input](T45-backup-clock-input.md) | D78/D114; T43 pad map; T37/T38/T44 physical handoff | North clock and static select pads, package boot/USB/GPIO and timing in both modes. [Report](reports/T45.md) |
 | T46 | [End-to-end GPIO and USB tests at the chip pads](T46-chip-pad-end-to-end.md) | T19/T36/T43 fixtures and production OSC_IN | Primary-clock suite can run now. T45 reuses it for both clock selections |
+| T47 | [Nexys Video FPGA prototype](T47-nexys-video.md) | D129, production top and T46 pad boundary | Board-specific implementation and qualification on its own branch. |
 | PLAN06 | [Batched chip qualification](PLAN06-batched-physical.md) | D115/D116/D128 | Unfenced placement and routing from the saved PDN checkpoint, measured reset ECO if needed, functional package tests and retained-current estimate. |
 | S2 | Interconnect study | n/a | Withdrawn by D43 |
 | S3 | [Memory](S-spikes.md#s3-memory) | T02, T07, T08 | Modeling can precede S1 |

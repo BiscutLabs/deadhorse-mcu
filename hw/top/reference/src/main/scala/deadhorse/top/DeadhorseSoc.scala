@@ -63,7 +63,7 @@ class SocCoreAssembly(config: String, uartJson: String, romImage: String,
   val memory = Module(new SocLocalMemory(description, romImage, banks, readLatency, ramImages,
     dmaEnabled=i1Config.exists(_.dma.isDefined),xipEnabled=i1Config.exists(_.xip),debugEnabled=i1Config.nonEmpty,
     sramTarget=if(gateTarget==ClockGateTarget.Asic) deadhorse.sram.SramTarget.Asic else deadhorse.sram.SramTarget.Model,
-    bistEnabled=i1Config.nonEmpty))
+    bistEnabled=i1Config.nonEmpty,fpgaInhibit=gateTarget==ClockGateTarget.Fpga && i1Config.nonEmpty))
   memory.clk := mainClock; memory.serviceReset_n := serviceUp
   memory.clientReset_n := coreUp
   coreReady := memory.epochReady
@@ -115,7 +115,8 @@ class SocCoreAssembly(config: String, uartJson: String, romImage: String,
   }
 
   val subsystem=i1Config.map(c=>Module(new SocI1Peripherals(description,c,
-    if(gateTarget==ClockGateTarget.Asic) deadhorse.sram.SramTarget.Asic else deadhorse.sram.SramTarget.Model,withRvfi,sharedDomainReleases=true,consolidatedOscillator=externalResetDomains)).suggestName("subsystem"))
+    if(gateTarget==ClockGateTarget.Asic) deadhorse.sram.SramTarget.Asic else deadhorse.sram.SramTarget.Model,withRvfi,sharedDomainReleases=true,consolidatedOscillator=externalResetDomains,
+    fpgaInhibit=gateTarget==ClockGateTarget.Fpga)).suggestName("subsystem"))
   if(i1Config.nonEmpty) {
     val peripherals=this.subsystem.get
     peripherals.domainReleases.get:=sharedReleases.get
@@ -127,6 +128,9 @@ class SocCoreAssembly(config: String, uartJson: String, romImage: String,
     peripherals.main<>memory.peripheral;peripherals.pins<>i1.get
     peripherals.dmaMemory.foreach(port=>memory.dma.get<>port)
     memory.testPort.get<>peripherals.sramTest;memory.testOwn.get:=peripherals.sramOwn
+    // Both owners lose authority on cold/pin reset. Destructive self-test
+    // legitimately runs with functional reset held after its existing admission.
+    memory.fpgaWritePermit.foreach(_ := coldReset_n && warmReset_n && (peripherals.sramOwn || warmRaw))
     peripherals.sramReset_n:=serviceUp
     peripherals.nativeXip.foreach(port=>memory.xip.get<>port)
     peripherals.uartRx:=uartRx

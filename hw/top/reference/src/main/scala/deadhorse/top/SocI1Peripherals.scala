@@ -30,7 +30,8 @@ import deadhorse.sram._
   * All test-controller inputs are synchronous to their declared owning domain.
   */
 class SocI1Peripherals(description: SocDescription, config: SocI1Config,
-    sramTarget: SramTarget=SramTarget.Model,withRvfi: Boolean=true,sharedDomainReleases: Boolean=false,consolidatedOscillator: Boolean=false) extends RawModule {
+    sramTarget: SramTarget=SramTarget.Model,withRvfi: Boolean=true,sharedDomainReleases: Boolean=false,consolidatedOscillator: Boolean=false,
+    fpgaInhibit: Boolean=false) extends RawModule {
   protected def testBusInjection: Boolean=false
   protected def wholeWatchdogReset(performance: Bool,lite: Bool): Bool=performance || lite
   protected def qspiServiceReset(main: Bool,aon: Bool): Bool=main
@@ -557,7 +558,8 @@ class SocI1Peripherals(description: SocDescription, config: SocI1Config,
     hart.start:=(if(testBusInjection) false.B else acceptedLiteStart)
     hart.entry:=description.region("retained_sram").base.U
   }
-  val retained=Module(new SocRetainedMemory(description,debugAccess=true,sramTarget=sramTarget,bistEnabled=true))
+  val retained=Module(new SocRetainedMemory(description,debugAccess=true,sramTarget=sramTarget,bistEnabled=true,fpgaInhibit=fpgaInhibit))
+  retained.fpgaWritePermit.foreach(_ := coldReset_n && warmReset_n && (bist.aonOwn || warmRaw))
   retained.testPort.get<>bist.aon;retained.testOwn.get:=bist.aonOwn
   retained.clk:=pins.aonClock;retained.reset_n:=aonUp
   retained.bus<>af.target(aonNames.indexOf("retained_sram"))

@@ -79,9 +79,10 @@ class SocResetSlot extends RawModule {
   */
 class SocRetainedMemory(description: SocDescription,debugAccess: Boolean=false,
     sramTarget: deadhorse.sram.SramTarget=deadhorse.sram.SramTarget.Model,
-    bistEnabled: Boolean=false) extends RawModule {
+    bistEnabled: Boolean=false,fpgaInhibit: Boolean=false) extends RawModule {
   val testPort=if(bistEnabled) Some(IO(Flipped(new deadhorse.sram.SramPort(12)))) else None
   val testOwn=if(bistEnabled) Some(IO(Input(Bool()))) else None
+  val fpgaWritePermit = if (fpgaInhibit) Some(IO(Input(Bool()))) else None
   val debugWriteAllowed=if(debugAccess) Some(IO(Input(Bool()))) else None
   private val region=description.region("retained_sram")
   require(region.size==2048 && description.retainedProgramBytes==1024)
@@ -97,7 +98,8 @@ class SocRetainedMemory(description: SocDescription,debugAccess: Boolean=false,
     val idle :: busGrant :: readReturn :: reply :: Nil=Enum(4)
     val state=RegInit(idle);val grant=RegInit(false.B);val valid=RegInit(false.B)
     val error=RegInit(false.B);val result=RegInit(0.U(32.W))
-    val memory=Module(new deadhorse.sram.SramWordBank(512,sramTarget));memory.clk:=clk
+    val memory=Module(new deadhorse.sram.SramWordBank(512,sramTarget,fpgaInhibit=fpgaInhibit));memory.clk:=clk
+    memory.fpgaWritePermit.foreach(_ := fpgaWritePermit.get)
     val offset=bus.bits.addr-region.base.U
     val inRange=bus.bits.addr>=region.base.U && bus.bits.addr<(region.base+region.size).U && !bus.bits.addr(1,0).orR
     val program=offset<description.retainedProgramBytes.U

@@ -139,6 +139,7 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | [x] | D126 | Wirelength feedback trial | Approved one incremental placement from the D125 input checkpoint with `-reference_hpwl 70000000`. |
 | [x] | D127 | Reset fence pilot | Approved one incremental placement with 40 fences retired and D126 solver settings. |
 | [x] | D128 | Unfenced placement, measured reset locality, functional routed simulation | D116 counts new mappings. D119–D127 placement experiments and CVC pursuit are retired. [Routed-chip report](tasks/reports/PLAN06-routed-chip.md). |
+| [x] | D129 | Nexys Video FPGA prototype and shared production logic | User approved board and timing rule 6 on 2026-12-02. |
 
 ## Tasks
 
@@ -201,6 +202,7 @@ changes before T38 acceptance. No integration-stage exit is claimed.
 | [x] | T44 | [Reset timing and distribution](tasks/T44-reset-distribution.md) | Codex | D113/D115 | [Amended closeout](tasks/reports/T44.md#amended-closeout). Compact area accepted. Remaining non-USB class C, audit and electrical checks transfer to PLAN06. USB timing stays deferred. |
 | [x] | T45 | [Alternate 48 MHz clock input](tasks/T45-backup-clock-input.md) | Codex | D78/D114, T43 pad inventory | [Report](tasks/reports/T45.md). Both pad-selected sources passed UART boot, GPIO echo, USB descriptor, stopped-clock loss of VBUS, retained wake and warm reset. Matched SS/FF post-CTS screens found zero new failing endpoints in both AON modes. Routed margin and board electrical validation remain with physical bring-up. Scoped checks only |
 | [x] | T46 | [End-to-end GPIO and USB tests at the chip pads](tasks/T46-chip-pad-end-to-end.md) | Codex | T19/T36/T43 fixtures | [Report](tasks/reports/T46.md). Primary-clock UART recovery, GPIO echo and USB descriptor passed through the package pads after boot and restart. Independent replay and both fault controls passed. |
+| [!] | T47 | [Nexys Video FPGA prototype](tasks/T47-nexys-video.md) | Codex | D129, T46 | [Report](tasks/reports/T47.md). Qualified bitstream built. ASIC emission, USB simulation, D130 physical SRAM, and all CDC checks passed. Volatile deployment and hardware ROM recovery on COM3 passed. Physical native USB needs a JC device adapter and echo firmware. Repository CI is running. |
 | [!] | PLAN06 | [Batched physical qualification](tasks/PLAN06-batched-physical.md) | Codex | D115–D128, production mapping after T45 | D128 global placement and CTS completed. All signal nets have global guides. All 16 analog pins passed with a POR-only LEF correction. Global routing completed from post-CTS repair. The first routed GDS is available. Its ODB passes routing connectivity with 2,189 router markers. Paused by user during the second antenna repair. Both completed route databases and the detailed-routing input state are backed up on P:. [Current run](tasks/reports/PLAN06-routed-chip.md). Historical [Round 0](tasks/reports/PLAN06-round0.md), [Round 1](tasks/reports/PLAN06-round1.md), [Round 2](tasks/reports/PLAN06-round2.md) and [last fence experiment](tasks/reports/PLAN06-reset-pilot.md). |
 | [-] | S2 | Interconnect study | n/a | n/a | Withdrawn by D43 |
 | [x] | S3 | [Memory](tasks/S-spikes.md#s3-memory) | Codex | T02, T07, T08 | [Report](tasks/reports/S3.md): representative allocations/model checks and independent review pass; fast 29/29 with inherited T14 deferrals, full not run |
@@ -316,6 +318,12 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-12-02: T47 programmed the production-final bitstream over JTAG after cable confirmation. Startup reported HIGH and the physical boot ROM returned a valid DH05 discovery response on COM3. Native USB bench testing awaits an adapter and firmware loading. [Report](tasks/reports/T47.md).
+- 2026-12-02: T47 clean build and independent release produced identical FPGA configuration data. Volatile deployment awaits confirmation that USB HOST is disconnected from the workstation. Release-source CI is running. [Report](tasks/reports/T47.md).
+- 2026-12-02: Codex started T47 on `fpga/t47-nexys-video` at `3724787` and captured the production emission before RTL edits.
+- 2026-12-02: T47 stopped before programming. Matched the full ASIC emission, passed board USB/reset simulation and routed timing, and found the connected XC7A200T and UART. Memory retention across reset and unwaived CDC findings remain open.
+- 2026-12-02: D130 approved whole-write-or-cancel and a direct FPGA-only SRAM connection. The new bank tests reject incorrect addresses, torn writes and a bypassed inhibit. The fresh ASIC emission matches the baseline.
 
 - 2026-12-02: Stopped the PLAN06 router and flow at user request. Verified both completed route checkpoints against their source files. The second antenna repair had no saved pass. [Checkpoint details](tasks/reports/PLAN06-routed-chip.md).
 - 2026-11-30: Resumed D128 at the analog pin-access stop. Test the saved macro locations before restarting routing.

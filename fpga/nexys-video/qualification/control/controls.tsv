@@ -1,0 +1,19 @@
+core/soc/clocks/executor/commands	writer	core/soc/digital/subsystem/oscillator/control/clearing_reg/Q=0
+core/soc/clocks/executor/commands	reader	core/soc/clocks/executor/dividedClear_s/stable_reg/Q=0
+core/soc/clocks/executor/completions	reader	core/soc/digital/subsystem/oscillator/control/clearing_reg/Q=0
+core/soc/clocks/executor/completions	writer	core/soc/clocks/executor/dividedClear_s/stable_reg/Q=0
+core/soc/clocks/executor/configuration	reader	core/soc/clocks/executor/sourceClear_s/stable_reg/Q=0
+core/soc/digital/subsystem/bist/fifo	writer	core/soc/resetDomains/pin/ab/stable_reg/Q=1	core/soc/resetDomains/pin/br/second_reg/Q=1	core/soc/resetDomains/released_coldAon_r/second_reg/Q=1
+core/soc/digital/subsystem/bist/fifo	reader	core/soc/digital/subsystem/bist/mainOpen_release/second_reg/Q=1
+core/soc/digital/subsystem/leaf/requests	writer	core/soc/digital/subsystem/leaf/transport/ar/second_reg/Q=1	core/soc/digital/subsystem/leaf/transport/ba/stable_reg/Q=1
+core/soc/digital/subsystem/leaf/requests	reader	core/soc/digital/subsystem/leaf/transport/ab/stable_reg/Q=1	core/soc/digital/subsystem/leaf/transport/br/second_reg/Q=1
+core/soc/digital/subsystem/leaf/responses	writer	core/soc/digital/subsystem/leaf/transport/ab/stable_reg/Q=1	core/soc/digital/subsystem/leaf/transport/br/second_reg/Q=1
+core/soc/digital/subsystem/leaf/responses	reader	core/soc/digital/subsystem/leaf/transport/ar/second_reg/Q=1	core/soc/digital/subsystem/leaf/transport/ba/stable_reg/Q=1
+core/soc/digital/subsystem/toAon/requests	writer	core/soc/digital/subsystem/toAon/transport/ar/second_reg/Q=1	core/soc/digital/subsystem/toAon/transport/ba/stable_reg/Q=1
+core/soc/digital/subsystem/toAon/requests	reader	core/soc/digital/subsystem/toAon/transport/ab/stable_reg/Q=1	core/soc/digital/subsystem/toAon/transport/br/second_reg/Q=1
+core/soc/digital/subsystem/toAon/responses	writer	core/soc/digital/subsystem/toAon/transport/ab/stable_reg/Q=1	core/soc/digital/subsystem/toAon/transport/br/second_reg/Q=1
+core/soc/digital/subsystem/toAon/responses	reader	core/soc/digital/subsystem/toAon/transport/ar/second_reg/Q=1	core/soc/digital/subsystem/toAon/transport/ba/stable_reg/Q=1
+core/soc/digital/subsystem/debugger/transport/req	writer	core/soc/digital/subsystem/debugger/transport/fence/ar/second_reg/Q=1	core/soc/digital/subsystem/debugger/transport/fence/ba/stable_reg/Q=1
+core/soc/digital/subsystem/debugger/transport/req	reader	core/soc/digital/subsystem/debugger/transport/fence/ab/stable_reg/Q=1	core/soc/digital/subsystem/debugger/transport/fence/br/second_reg/Q=1
+core/soc/digital/subsystem/debugger/transport/resp	writer	core/soc/digital/subsystem/debugger/transport/fence/ab/stable_reg/Q=1	core/soc/digital/subsystem/debugger/transport/fence/br/second_reg/Q=1	core/soc/digital/subsystem/debugMainUp_coldMainConsumerRelease/release_stage_1_reg/Q=1
+core/soc/digital/subsystem/debugger/transport/resp	reader	core/soc/digital/subsystem/debugger/transport/fence/ar/second_reg/Q=1	core/soc/digital/subsystem/debugger/transport/fence/ba/stable_reg/Q=1	core/soc/digital/subsystem/debugger_domainReset_scan_debugScanConsumerRelease/release_stage_1_reg/Q=1

@@ -1,0 +1,152 @@
+"""Qualify the actual routed SRAM, reset controls and critical CDC inventory."""
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+POR = "core/soc/por/"
+
+
+def rows(report):
+    counts, found = {}, set()
+    source = destination = None
+    for line in report.read_text().splitlines():
+        header = re.match(r"^(CDC-\d+)\s+Critical\s+(\d+)\s", line)
+        if header:
+            counts[header[1]] = int(header[2])
+        elif line.startswith("Source Clock:"):
+            source = line.partition(":")[2].strip()
+        elif line.startswith("Destination Clock:"):
+            destination = line.partition(":")[2].strip()
+        elif re.match(r"^\s*\d+\s+CDC-\d+\s+Critical\s", line):
+            fields = line.split()
+            if not source or not destination:
+                raise ValueError("Missing clock pair in CDC report")
+            row = (source, destination, fields[1], fields[-2], fields[-1])
+            if row in found:
+                raise ValueError(f"Duplicate CDC finding {row}")
+            found.add(row)
+    if not found or Counter(row[2] for row in found) != counts:
+        raise ValueError("CDC detail rows do not match severity summary")
+    return found
+
+
+def sram_rows(pins):
+    expected = set()
+    for pin in pins:
+        main = re.fullmatch(r"core/soc/digital/memory/outputs_memory(?:_[1-3])?/memory_ext/[^/]+/(DP|SP)\.(HIGH|LOW)/WE", pin)
+        retained = re.fullmatch(r"core/soc/digital/subsystem/retained/memory/memory_ext/[^/]+/(DP|SP)\.(HIGH|LOW)/WE", pin)
+        if main:
+            clock, src, dest = "aon", "core/soc/digital/subsystem/channels_1/channel/held_reg/C", "main8"
+        elif retained:
+            clock, src, dest = "main8", "core/soc/digital/subsystem/debugger/dm/i_dm_csrs/dmcontrol_q_reg[ndmreset]/C", "aon"
+        else:
+            raise ValueError(f"Unreviewed physical write-enable {pin}")
+        expected.update({(clock, dest, "CDC-13", src, pin),
+                         ("por", dest, "CDC-13", POR + "released_reg/C", pin)})
+    if len(expected) != 9216:
+        raise ValueError("Incomplete physical SRAM inventory")
+    return expected
+
+
+def por_rows():
+    count = [f"count_reg[{bit}]/CE" for bit in range(10)]
+    history = "previous_reg[0]"
+    found = set()
+    for clock, src, data, clears in [
+        ("aon", "core/soc/digital/subsystem/powerReset/control/active_reg/C",
+         [*count, history + "/D", "released_reg/D"], [history, "released_reg"]),
+        ("mmcm48", "board_up_reg/C", [*count, "released_reg/D"],
+         ["powered_reg", "brown_reg", history, "released_reg"]),
+    ]:
+        for pin in data:
+            found.add((clock, "por", "CDC-1", src, POR + pin))
+        for cell in clears:
+            found.add((clock, "por", "CDC-7", src, POR + cell + "/CLR"))
+    return found
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def run(checkpoint, build_report, out):
+    out.relative_to(ROOT / "build")
+    out.mkdir(parents=True, exist_ok=False)
+    vivado = shutil.which("vivado")
+    if not vivado:
+        raise FileNotFoundError("Vivado is required for physical qualification")
+    before = digest(checkpoint)
+
+    def command(args, log, cwd=out):
+        with (out / log).open("w") as stream:
+            subprocess.run(args, cwd=cwd, check=True, stdout=stream, stderr=subprocess.STDOUT)
+
+    def tcl(script):
+        return [vivado, "-mode", "batch", "-nojournal", "-nolog", "-source",
+                str(HERE / script), "-tclargs", str(checkpoint)]
+
+    command(tcl("inventory.tcl"), "inventory.log")
+    actual = rows(out / "cdc.rpt")
+    if actual != rows(build_report):
+        raise ValueError("Routed checkpoint differs from the implementation CDC report")
+    try:
+        command([sys.executable, "-B", HERE / "board_phase" / "run.py",
+                 checkpoint, out / "board-phase"], "board-phase.log")
+    except (OSError, subprocess.SubprocessError):
+        (out / "result.json").write_text(json.dumps({
+            "checkpoint_sha256": before, "errors": {"board_phase": "See board-phase.log"},
+            "counts": {}, "unwaived": sorted(actual),
+        }, indent=2) + "\n")
+        raise
+
+    def group(name):
+        if name == "por":
+            command(tcl("por.tcl"), "por.log")
+            if "PASS routed POR timing for startup and live threshold selection" not in (out / "por.log").read_text().splitlines():
+                raise ValueError("Missing POR timing result")
+            return por_rows()
+        if name == "sram":
+            command([sys.executable, HERE / "sram_qualify.py", checkpoint, out / name], "sram.log")
+            return sram_rows((out / "write-enables.txt").read_text().splitlines())
+        command([sys.executable, HERE / name / "run.py", checkpoint, out / name], name + ".log")
+        return {tuple(row) for row in json.loads((out / name / "covered.json").read_text())}
+
+    covered, errors = {}, {}
+    names = ["sram", "por", "interfaces", "control", "roots"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        checks = {name: pool.submit(group, name) for name in names}
+        for name, future in checks.items():
+            try:
+                reviewed = future.result()
+                if reviewed - actual:
+                    raise ValueError(f"Evidence names findings absent from this route: {sorted(reviewed - actual)[:2]}")
+                covered[name] = reviewed
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors[name] = str(error)
+    missing = sorted(actual - set().union(*covered.values()))
+    report = {"checkpoint_sha256": before, "counts": {k: len(v) for k, v in covered.items()},
+              "errors": errors, "unwaived": missing}
+    (out / "result.json").write_text(json.dumps(report, indent=2) + "\n")
+    if missing or errors or digest(checkpoint) != before:
+        raise ValueError(f"Routed signoff incomplete: {len(missing)} unwaived rows; see {out / 'result.json'}")
+    print(f"PASS {len(actual)} critical CDC findings covered on checkpoint {before}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkpoint", type=Path)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    run(args.checkpoint.resolve(strict=True), args.report.resolve(strict=True), args.output.resolve())

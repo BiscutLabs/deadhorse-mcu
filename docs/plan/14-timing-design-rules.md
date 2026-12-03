@@ -62,10 +62,14 @@ a real core. S1 uses this same flow.
 5. **Bounded decode and arbitration.** Address decode, bus multiplexing and
    arbitration each fit in one cycle with the budget met; if adding a
    peripheral breaks the budget, add a register stage, do not widen the mux.
-6. **One RTL for FPGA and ASIC.** The only differences are in a thin
-   wrapper: clock generation, memory macros, pads and clock-gate cells. No
-   FPGA-specific changes to logic, and no FPGA primitives outside the
-   wrapper.
+6. **One logic RTL for FPGA and ASIC.** Technology differences are allowed
+   only at named swap points: SRAM, clock gates, clock source/divider
+   output, clock muxes, pads, analog macros and scan cells. Each is
+   chosen at elaboration time or replaced by a same-named leaf module,
+   and each has a written contract and an automated check. FPGA-only
+   debug instrumentation may be added if it doesn't change function.
+   Never change logic, widths, state machines or cycle timing for one
+   target.
 7. **Do not over-pipeline.** At these clock rates most logic meets the
    budget untouched. Add a stage because the check failed or a rule above
    requires it, not as a precaution: every stage costs area and latency.

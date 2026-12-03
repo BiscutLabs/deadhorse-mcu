@@ -54,7 +54,7 @@ class OscStability(qualifiedReset: Boolean=false) extends RawModule {
   * low. Its two non-reset flops initialize within four source edges of held
   * reset; domain reset asserts asynchronously and startup keeps the ICG shut.
   * No reset event can shorten a previously qualified high pulse. */
-class OscDivider extends RawModule {
+class OscDivider(fpgaOutput: Boolean = false) extends RawModule {
   val clk=IO(Input(Clock()));val reset_n=IO(Input(Bool()))
   val divided=IO(Output(Clock()))
   protected def terminal(value: Bool): Bool=value
@@ -65,8 +65,23 @@ class OscDivider extends RawModule {
         .otherwise {phase:=phase+1.U}
     }.elsewhen(terminal(phase===2.U)) {phase:=0.U;level:= !level}
       .otherwise {phase:=phase+1.U}
-    divided:=level.asClock
+    if (fpgaOutput) {
+      val buffer = Module(new FpgaDividerBuffer)
+      buffer.io.I := level.asClock
+      divided := buffer.io.O
+    } else {
+      divided := level.asClock
+    }
   }
+}
+
+/** Only the output network is technology-specific. */
+class FpgaDividerBuffer extends BlackBox {
+  override def desiredName = "BUFG"
+  val io = IO(new Bundle {
+    val I = Input(Clock())
+    val O = Output(Clock())
+  })
 }
 
 /** Source-local command executor, clocked by ungated /6. Requests arrive from

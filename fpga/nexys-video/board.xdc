@@ -1,0 +1,70 @@
+# Package pins from the Digilent Nexys-Video-Master.xdc (Rev A).
+# Banks 15/16 are driven at 3.3 V after the VADJ startup sequence.
+set_property -dict {PACKAGE_PIN R4 IOSTANDARD LVCMOS33} [get_ports {sysclk}] ;# clk
+set_property -dict {PACKAGE_PIN G4 IOSTANDARD LVCMOS15} [get_ports {cpu_reset_n}] ;# cpu_resetn
+set_property -dict {PACKAGE_PIN F15 IOSTANDARD LVCMOS33} [get_ports {brownout_button}] ;# btnu
+set_property -dict {PACKAGE_PIN B22 IOSTANDARD LVCMOS33} [get_ports {pads[38]}] ;# btnc
+set_property -dict {PACKAGE_PIN E22 IOSTANDARD LVCMOS33} [get_ports {pads[2]}] ;# sw[0]
+set_property -dict {PACKAGE_PIN D22 IOSTANDARD LVCMOS33} [get_ports {pads[1]}] ;# btnd
+set_property -dict {PACKAGE_PIN V14 IOSTANDARD LVCMOS25} [get_ports {vadj_en}] ;# vadj_en
+set_property -dict {PACKAGE_PIN AA13 IOSTANDARD LVCMOS25} [get_ports {set_vadj[0]}] ;# set_vadj[0]
+set_property -dict {PACKAGE_PIN AB17 IOSTANDARD LVCMOS25} [get_ports {set_vadj[1]}] ;# set_vadj[1]
+set_property -dict {PACKAGE_PIN T14 IOSTANDARD LVCMOS25} [get_ports {led[0]}] ;# led[0]
+set_property -dict {PACKAGE_PIN T15 IOSTANDARD LVCMOS25} [get_ports {led[1]}] ;# led[1]
+set_property -dict {PACKAGE_PIN T16 IOSTANDARD LVCMOS25} [get_ports {led[2]}] ;# led[2]
+set_property -dict {PACKAGE_PIN U16 IOSTANDARD LVCMOS25} [get_ports {led[3]}] ;# led[3]
+set_property -dict {PACKAGE_PIN J14 IOSTANDARD LVCMOS33} [get_ports {inputs[3]}] ;# xa_p[0]
+set_property -dict {PACKAGE_PIN H13 IOSTANDARD LVCMOS33} [get_ports {inputs[4]}] ;# xa_p[1]
+set_property -dict {PACKAGE_PIN G15 IOSTANDARD LVCMOS33} [get_ports {inputs[5]}] ;# xa_p[2]
+set_property -dict {PACKAGE_PIN V18 IOSTANDARD LVCMOS33} [get_ports {inputs[6]}] ;# uart_tx_in
+set_property -dict {PACKAGE_PIN V7 IOSTANDARD LVCMOS33} [get_ports {inputs[9]}] ;# jb[2]
+set_property -dict {PACKAGE_PIN W9 IOSTANDARD LVCMOS33} [get_ports {inputs[10]}] ;# jb[4]
+set_property -dict {PACKAGE_PIN AB8 IOSTANDARD LVCMOS33} [get_ports {inputs[11]}] ;# jc[3]
+set_property -dict {PACKAGE_PIN J15 IOSTANDARD LVCMOS33} [get_ports {pads[8]}] ;# xa_p[3]
+set_property -dict {PACKAGE_PIN AA19 IOSTANDARD LVCMOS33} [get_ports {pads[9]}] ;# uart_rx_out
+set_property -dict {PACKAGE_PIN W7 IOSTANDARD LVCMOS33} [get_ports {pads[12]}] ;# jb[3]
+set_property -dict {PACKAGE_PIN V8 IOSTANDARD LVCMOS33} [get_ports {pads[13]}] ;# jb[1]
+set_property -dict {PACKAGE_PIN V9 IOSTANDARD LVCMOS33} [get_ports {pads[14]}] ;# jb[0]
+set_property -dict {PACKAGE_PIN Y9 IOSTANDARD LVCMOS33} [get_ports {pads[15]}] ;# jb[5]
+set_property -dict {PACKAGE_PIN AB18 IOSTANDARD LVCMOS33} [get_ports {pads[18]}] ;# ja[3]
+set_property -dict {PACKAGE_PIN AB21 IOSTANDARD LVCMOS33} [get_ports {pads[19]}] ;# ja[1]
+set_property -dict {PACKAGE_PIN AB20 IOSTANDARD LVCMOS33} [get_ports {pads[20]}] ;# ja[2]
+set_property -dict {PACKAGE_PIN AA20 IOSTANDARD LVCMOS33} [get_ports {pads[21]}] ;# ja[6]
+set_property -dict {PACKAGE_PIN AA18 IOSTANDARD LVCMOS33} [get_ports {pads[22]}] ;# ja[7]
+set_property -dict {PACKAGE_PIN AB22 IOSTANDARD LVCMOS33} [get_ports {pads[23]}] ;# ja[0]
+set_property -dict {PACKAGE_PIN Y6 IOSTANDARD LVCMOS33} [get_ports {pads[34]}] ;# jc[0]
+set_property -dict {PACKAGE_PIN AA6 IOSTANDARD LVCMOS33} [get_ports {pads[35]}] ;# jc[1]
+set_property -dict {PACKAGE_PIN AA8 IOSTANDARD LVCMOS33} [get_ports {pads[36]}] ;# jc[2]
+set_property -dict {PACKAGE_PIN M18 IOSTANDARD LVCMOS33} [get_ports {pads[0]}] ;# fmc_la_p[02]
+set_property -dict {PACKAGE_PIN N19 IOSTANDARD LVCMOS33} [get_ports {pads[3]}] ;# fmc_la_n[03]
+set_property -dict {PACKAGE_PIN N20 IOSTANDARD LVCMOS33} [get_ports {pads[4]}] ;# fmc_la_p[04]
+set_property -dict {PACKAGE_PIN M20 IOSTANDARD LVCMOS33} [get_ports {pads[5]}] ;# fmc_la_n[04]
+set_property -dict {PACKAGE_PIN M21 IOSTANDARD LVCMOS33} [get_ports {pads[6]}] ;# fmc_la_p[05]
+set_property -dict {PACKAGE_PIN L21 IOSTANDARD LVCMOS33} [get_ports {pads[7]}] ;# fmc_la_n[05]
+set_property -dict {PACKAGE_PIN N22 IOSTANDARD LVCMOS33} [get_ports {pads[10]}] ;# fmc_la_p[06]
+set_property -dict {PACKAGE_PIN M22 IOSTANDARD LVCMOS33} [get_ports {pads[11]}] ;# fmc_la_n[06]
+set_property -dict {PACKAGE_PIN M13 IOSTANDARD LVCMOS33} [get_ports {pads[16]}] ;# fmc_la_p[07]
+set_property -dict {PACKAGE_PIN L13 IOSTANDARD LVCMOS33} [get_ports {pads[17]}] ;# fmc_la_n[07]
+set_property -dict {PACKAGE_PIN M15 IOSTANDARD LVCMOS33} [get_ports {pads[24]}] ;# fmc_la_p[08]
+set_property -dict {PACKAGE_PIN M16 IOSTANDARD LVCMOS33} [get_ports {pads[25]}] ;# fmc_la_n[08]
+set_property -dict {PACKAGE_PIN H20 IOSTANDARD LVCMOS33} [get_ports {pads[26]}] ;# fmc_la_p[09]
+set_property -dict {PACKAGE_PIN G20 IOSTANDARD LVCMOS33} [get_ports {pads[27]}] ;# fmc_la_n[09]
+set_property -dict {PACKAGE_PIN K21 IOSTANDARD LVCMOS33} [get_ports {pads[28]}] ;# fmc_la_p[10]
+set_property -dict {PACKAGE_PIN K22 IOSTANDARD LVCMOS33} [get_ports {pads[29]}] ;# fmc_la_n[10]
+set_property -dict {PACKAGE_PIN L14 IOSTANDARD LVCMOS33} [get_ports {pads[30]}] ;# fmc_la_p[11]
+set_property -dict {PACKAGE_PIN L15 IOSTANDARD LVCMOS33} [get_ports {pads[31]}] ;# fmc_la_n[11]
+set_property -dict {PACKAGE_PIN L19 IOSTANDARD LVCMOS33} [get_ports {pads[32]}] ;# fmc_la_p[12]
+set_property -dict {PACKAGE_PIN L20 IOSTANDARD LVCMOS33} [get_ports {pads[33]}] ;# fmc_la_n[12]
+set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS33} [get_ports {pads[37]}] ;# fmc_la_p[13]
+set_property -dict {PACKAGE_PIN J22 IOSTANDARD LVCMOS33} [get_ports {pads[39]}] ;# fmc_la_p[14]
+set_property -dict {PACKAGE_PIN H22 IOSTANDARD LVCMOS33} [get_ports {inputs[7]}] ;# fmc_la_n[14]
+set_property -dict {PACKAGE_PIN L16 IOSTANDARD LVCMOS33} [get_ports {inputs[8]}] ;# fmc_la_p[15]
+set_property -dict {DRIVE 8 SLEW FAST} [get_ports {pads[34] pads[35]}]
+# With no expansion cards attached the external TAP stays idle, UARTs idle
+# high, absent SPI flash reads as erased and USB sees no VBUS.
+set_property PULLTYPE PULLDOWN [get_ports {inputs[3] inputs[5] inputs[10] inputs[11]}]
+set_property PULLTYPE PULLUP [get_ports {inputs[4] inputs[7] inputs[8] inputs[9] pads[20]}]
+create_clock -name board100 -period 10.000 [get_ports sysclk]
+# External adapter maximum 1 MHz. The JXADC pin is not clock-capable.
+create_clock -name tck -period 1000.000 [get_ports {inputs[3]}]
+set_property CLOCK_DEDICATED_ROUTE FALSE [get_nets -of_objects [get_pins tck_buf/I]]
