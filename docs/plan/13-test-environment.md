@@ -90,8 +90,10 @@ outside the chip:
 
 - **Sensor and storage models:** BMI270 IMU on SPI with timestamped data-ready acquisition,
   MS5611 barometer and IST8310 compass on I2C (no airspeed sensor),
-  Holybro M10 GPS and RP3 V2 CRSF receiver on UART, the boot
-  and logging flash on QSPI.
+  Holybro M10 GPS and RP3 V2 CRSF receiver on two UARTs, boot flash on QSPI,
+  and the durable flight recorder on the third application UART. Exercise
+  recorder backpressure and power loss, then compare records read from its
+  persistent medium against the independently expected sequence and CRC.
 - **Actuator checkers** on the nine outputs. They decode servo and ESC PWM
   and DShot frames, check pulse width, bit timing, frame checksum and that
   publication is atomic and each channel updates at its own frame boundary, and feed the decoded commands to the

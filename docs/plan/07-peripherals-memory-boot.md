@@ -18,7 +18,7 @@ buffer depths remain targets/assumptions until the relevant task reports.
 | AON SPI | One chip select, lite-owned | Mode0/3, programmable LF divider, eight-byte TX/RX FIFOs and completion interrupt; no external oscillator required |
 | AON GPIO | Six GPIO-capable pads with limited alternates | Four SPI signals plus two GPIO simultaneously; short-pulse edge capture, lite IRQ, radio power output |
 | External ADC access | Firmware through general SPI, DMA where needed | D74 retires the dedicated ADC block; its former window and pins are unassigned |
-| QSPI flash | Boot/XIP and separate logging chip selects | Bounded arbitration; no flash program/erase blocking the control loop |
+| QSPI flash | CS0 boot/XIP and a second command-mode chip select | Bounded arbitration; no flash program/erase blocking the control loop |
 | USB | Full-speed CDC-ACM in the production top | Separate domain and FIFO boundary; existing physical cutoff remains a future explicit decision, not an opt-in profile |
 | General timers | Microsecond timebase plus three timers with four channels each | Shared prescaler/period per timer; each channel PWM/output compare/input capture; period-boundary shadow compares; all running channels hold main clock |
 | Basic DMA | SPI and UART | Ownership/memory checks, bounded bursts, completion/error IRQ; no linked descriptors initially |
@@ -72,14 +72,14 @@ physical qualification are not complete.
 
 ### Flight logging
 
-Existing plan: separate logging flash chip select on the QSPI bus, with bounded
-transactions interleaved with boot-flash XIP. UART streaming is the initial
-prototype fallback. No logging-flash part or UART board allocation has been
-approved. The 64-byte record at 1 kHz is an **assumed format**: estimated rate
-64,000 bytes/s; ten minutes requires 38.4 MB before metadata. Capacity, buffer
-size, program stalls and arbitration need S3/system measurement. Drop/count
-records on overflow rather than block the control loop. Preserve the existing
-storage requirement in R-PER-8; do not treat a throughput estimate as a proof.
+FW9 selects an external durable recorder on the third application UART. The
+other two UARTs serve CRSF and GPS. The S3 separate-CS QSPI logging model is
+historical sizing evidence. Boot and cold reads still use QSPI.
+At the assumed 64-byte record size and 1 kHz cadence, ten minutes requires
+38.4 MB before framing. Qualify the recorder under concurrent control and sensor
+load, then verify all 600,000 records by sequence and CRC from its persistent
+medium after flush and power-cycle. Count overflow while control continues.
+See the [flight firmware plan](17-flight-firmware.md#memory-boot-and-storage).
 
 ## Memory
 
