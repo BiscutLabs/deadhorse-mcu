@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 
 from assisted_audit import trajectory, yaw_of
-from assisted_pilot import AssistedRadio, REVERSALS
+from assisted_pilot import AssistedRadio, REVERSALS, VTOL
 from assisted_incident import IncidentRadio
 from board_link import bmi_counts
 from capture_writer import CaptureWriter
@@ -26,10 +26,15 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def collect(folder, executable, token, incident=None, reversals=False, history_samples=10, radio_history=0):
-    receiver = IncidentRadio.from_capture(incident) if incident else AssistedRadio()
-    if reversals:
-        receiver = AssistedRadio(scenario=REVERSALS)
+def collect(folder, executable, token, incident=None, reversals=False, history_samples=10, radio_history=0,
+            vtol=False, receiver=None):
+    if receiver is None:
+        if incident:
+            receiver = IncidentRadio.from_capture(incident)
+        elif vtol:
+            receiver = AssistedRadio(scenario=VTOL, vtol=True)
+        else:
+            receiver = AssistedRadio(scenario=REVERSALS) if reversals else AssistedRadio()
     with ExitStack() as stack:
         controller = ControllerProcess([str(executable)],folder,"rt-controller",{},local=True)
         stack.callback(controller.close)
@@ -73,6 +78,9 @@ def collect(folder, executable, token, incident=None, reversals=False, history_s
                           applied=state["pwm_us"], applied_seq=state["applied_pwm_seq"],
                           oe=state["output_enabled"], stale=state["link_stale"])
             record.update({k:v for k,v in state.items() if k.startswith("gnss_")})
+            if vtol:
+                for name in ("tilt_rad","airspeed_m_s","wing_vertical_force_N"):
+                    record[name] = state[name]
             if frame:
                 record["radio_source_ns"] = receiver_state["sim_ns"]
             if incident and frame:
@@ -84,7 +92,8 @@ def collect(folder, executable, token, incident=None, reversals=False, history_s
             raise ValueError("assisted scenario did not finish")
 
 
-def verify(folder, executable, incident=None, reversals=False, history_samples=10, radio_history=0):
+def verify(folder, executable, incident=None, reversals=False, history_samples=10, radio_history=0,
+           vtol=False, *, scorer=None):
     trace = folder/"events.jsonl"
     with trace.open() as rows:
         data = list(map(json.loads, rows))
@@ -124,6 +133,9 @@ def verify(folder, executable, incident=None, reversals=False, history_samples=1
         phases.setdefault(r["phase"],stamp)
     if incident:
         checks, metrics = incident_handling(data, IncidentRadio.from_capture(incident).commands)
+    elif vtol:
+        from vtol_audit import score_native
+        checks, metrics = (scorer or score_native)(data)
     elif reversals:
         checks, metrics = reversal_handling(data, times, phases)
     else:
@@ -134,7 +146,9 @@ def verify(folder, executable, incident=None, reversals=False, history_samples=1
                   historical_age_verified_samples=historical_samples,
                   applied_echo_verified_samples=applied_observations, gnss=check_gnss(trace), native_sha256=digest(executable),
                   events_sha256=digest(trace), scorer_sha256=digest(Path(__file__)),
-                  motion_scorer_sha256={n:digest(HERE/n) for n in ("assisted_audit.py","incident_audit.py")})
+                  motion_scorer_sha256={n:digest(HERE/n) for n in
+                                        (("assisted_audit.py","incident_audit.py","vtol_audit.py") if vtol
+                                         else ("assisted_audit.py","incident_audit.py"))})
     (folder/"native-result.json").write_text(json.dumps(result,indent=2)+"\n")
     print(json.dumps({k:v for k,v in checks.items() if not v}) if not all(checks.values()) else "All native handling checks passed")
     return all(checks.values())
@@ -226,8 +240,10 @@ if __name__ == "__main__":
     parser.add_argument("--firmware", type=Path, required=True, help="native rt-sil executable")
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument("--incident",type=Path,help="original physical Xbox-assisted capture with raw UART evidence")
+    scenario.add_argument("--vtol",action="store_true",help="request wing-borne flight then recover hover")
     scenario.add_argument("--reversals",action="store_true",help="run all three full-stick reversal and braking maneuvers")
-    parser.add_argument("--history-samples",type=int,choices=(10,30),default=10,help="historical 2 ms IMU samples")
+    parser.add_argument("--history-samples",type=int,choices=(10,30,36,40),default=10,
+                        help="historical 2 ms IMU samples (36/40 exercise observed loop delay and margin)")
     parser.add_argument("--radio-history-samples",type=int,choices=(0,16),default=0,
                         help="historical 2 ms sensor states for radio pressure/GNSS (16 for 32 ms playout)")
     parser.add_argument("--guest-token", type=int, help=argparse.SUPPRESS)
@@ -237,21 +253,23 @@ if __name__ == "__main__":
         parser.error("radio history must fit within the selected IMU history")
     folder, executable = args.output.resolve(), args.firmware.resolve(strict=True)
     if args.score_only:
-        raise SystemExit(0 if verify(folder,executable,args.incident,args.reversals,args.history_samples,args.radio_history_samples) else 1)
+        raise SystemExit(0 if verify(folder,executable,args.incident,args.reversals,args.history_samples,args.radio_history_samples,args.vtol) else 1)
     if args.guest_token:
-        collect(folder, executable, args.guest_token, args.incident, args.reversals, args.history_samples,args.radio_history_samples)
-        raise SystemExit(0 if verify(folder,executable,args.incident,args.reversals,args.history_samples,args.radio_history_samples) else 1)
+        collect(folder, executable, args.guest_token, args.incident, args.reversals, args.history_samples,args.radio_history_samples,args.vtol)
+        raise SystemExit(0 if verify(folder,executable,args.incident,args.reversals,args.history_samples,args.radio_history_samples,args.vtol) else 1)
     folder.relative_to(BUILD)
     expected = executable.parent/"board-app/expected.json"
     flash = executable.parent/"board-app/slot-a.flash"
     metadata = json.loads(expected.read_bytes())
-    if metadata["profile"]!="gazebo-realtime-position500" or metadata["sha256"]!=digest(flash):
+    if metadata["profile"]!=("gazebo-realtime-vtol500" if args.vtol else "gazebo-realtime-position500") or metadata["sha256"]!=digest(flash):
         raise ValueError("expected a position-assisted firmware build and matching flash hash")
     plant = LivePlant(folder, gui=False, navigation=True)
     try:
         plant.start_server(publish_port=False)
         names = ("assisted_pilot.py","assisted_incident.py","assisted_audit.py","incident_audit.py","check_assisted_sil.py","live_plant.py",
                  "live_link.hh","stallion.sdf","stallion_system.cc","stallion_forces.hh")
+        if args.vtol:
+            names += ("vtol_audit.py",)
         (folder/"inputs.json").write_text(json.dumps(dict(native_sha256=digest(executable),flash_sha256=digest(flash),
                                     history_samples=args.history_samples,radio_history_samples=args.radio_history_samples,
                                     sources={name:digest(HERE/name) for name in names}),indent=2)+"\n")
@@ -260,6 +278,6 @@ if __name__ == "__main__":
                               "--history-samples",str(args.history_samples),
                               "--radio-history-samples",str(args.radio_history_samples),
                               *(["--incident",inside(args.incident)] if args.incident else []),
-                              *(["--reversals"] if args.reversals else []))
+                              *(["--reversals"] if args.reversals else []), *(["--vtol"] if args.vtol else []))
     finally:
         plant.close()

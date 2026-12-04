@@ -45,7 +45,11 @@ static void altitude_receiver(uint32_t stamp) {
         alt.new_edge=armed;
         alt.low_mode=0;
     }
+#ifdef GAZEBO_VTOL
+    if (stick[7]!=0x5a5 && stick[7]!=0x5a6) return;
+#else
     if (stick[7]!=0x5a5) return;
+#endif
     unsigned counter=stick[10];
     unsigned advance=(counter-alt.counter)&2047u;
     if (alt.have_count) {
@@ -154,7 +158,10 @@ static void altitude_control(uint32_t stamp) {
     }
     /* A sustained descent at the original pad can end powered flight.
      * Releasing the stick above the pad continues altitude hold. */
-    if (nav.flying && stick[6]<912 && alt.z<N(.075) && alt.target<N(.015) &&
+    /* LT initiates touchdown on the flat bench pad. Centering LT while the
+     * vehicle is settling may finish the dwell; a climb cancels it. */
+    int landing_requested=stick[6]<912 || (nav.landing_since && centered);
+    if (nav.flying && landing_requested && alt.z<N(.075) && alt.target<N(.015) &&
         alt.v>N(-.20) && alt.v<N(.20) && upright && age<=80000) {
         if (!nav.landing_since) nav.landing_since=stamp;
         if (stamp-nav.landing_since>=350000) {
@@ -181,7 +188,13 @@ static void altitude_control(uint32_t stamp) {
     num demanded=(alt_mode==ALT_HOLD && !centered) ?
         CLAMP(((int)stick[6]-RC_MID)*80,-N(1),N(1)) : 0;
     alt.rate+=CLAMP(demanded-alt.rate,-dt,dt); /* maximum 1 m/s^2 */
+#ifdef GAZEBO_POSITION
+    /* A target below the simulated pad would have to unwind before the
+     * next climb could build lift following a long descent at ground level. */
+    alt.target=CLAMP(alt.target+MUL(alt.rate,dt),0,N(19));
+#else
     alt.target=CLAMP(alt.target+MUL(alt.rate,dt),-N(19),N(19));
+#endif
     num desired_v=CLAMP(alt.rate+MUL(N(1.5),alt.target-alt.z),-N(1.6),N(1.6));
     num error=desired_v-alt.v;
     num vertical=alt.trim+MUL(N(.38),error);

@@ -256,3 +256,19 @@ The simulator starts with the fuselage pointing east. The firmware propagates th
 ```sh
 python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/check_assisted_capture.py --capture build/flight/F07/xbox-assisted01 --firmware build/flight/F07/position-app --output build/flight/F07/position-incident-check
 ```
+
+## Reversible Gazebo conversion
+
+```sh
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/build.py --vtol --native --output build/flight/F07/vtol-app
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/check_vtol.py --firmware build/flight/F07/vtol-app --output build/flight/F07/vtol-faults
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/check_vtol_crsf.py --firmware build/flight/F07/vtol-app --output build/flight/F07/vtol-receiver
+python tools/env/run.py run -- python3 -B dv/flight/gazebo/check_vtol_rtl.py --model build/flight/F01/unified-model-final --firmware build/flight/F07/vtol-app --output build/flight/F07/vtol-timing
+python -u -B dv/flight/gazebo/check_assisted_sil.py --vtol --firmware build/flight/F07/vtol-app/rt-sil --history-samples 30 --radio-history-samples 16 --output build/flight/F07/vtol-gazebo
+```
+
+The `gazebo-realtime-vtol500` image accepts the same external BMI and receiver traffic as the assisted hover image. CH3 high requests wing flight, CH3 low requests hover, and arming requires CH3 low. The Y toggle drives CH3. A fresh forward request requires at least 3 m above the simulated pad, valid pressure and GNSS, and room to decelerate before the edge of the simulated navigation region. Rejected requests require a new toggle. The controller preserves the entry heading. Once wing-borne, left-stick right and left command limited bank and a coordinated turn. Centering the stick holds the resulting course. RT and LT continue to command vertical speed. B disarms throughout.
+
+The host marks wider GNSS records with pressure tag `0x5a6`. They use 1 m position and 0.025 m/s velocity increments. The ordinary `0x5a5` fine format remains available near the pad. The observer integrates successive measured velocities and constrains position to the interval represented by each rounded wide coordinate. Fresh pressure, IMU and GNSS measurements enter through production peripherals. The firmware receives no wing load, true airspeed or simulated pose.
+
+The 500 Hz estimator propagates the simulated bias-free gyro during conversion. Release of the rear motor requires sustained credible GNSS forward speed, recent pressure, and acceptable height, sink and attitude. The ground-speed check allows for an assumed 2 m/s tailwind. The published Gazebo panel and motor parameters determine the trim table. Loss of GNSS commands a bounded return toward lifting-rotor geometry, with pressure continuing to regulate height. Loss of IMU, pressure or RC retains the bench's shutdown deadlines. Validation observes actual simulated loads, hinge angles, flight path and the nine sampled PWM outputs. These assumptions and checks apply to this Gazebo plant.

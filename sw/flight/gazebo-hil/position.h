@@ -42,13 +42,37 @@ static void position_receiver(uint32_t stamp) {
     num p[2],v[2];
     for (unsigned i=0;i<2;++i) {
         unsigned coord=stick[11+i],speed=stick[13+i];
+#ifdef GAZEBO_VTOL
+        unsigned wide=stick[7]==0x5a6;
+        if (wide) {
+            if (coord<24 || coord>2024 || !speed || speed==2047) return;
+            p[i]=((int)coord-1024)*65536;
+            v[i]=((int)speed-1024)*1638;
+        } else if (stick[7]!=0x5a5) return;
+        else
+#endif
+        {
         if (!coord || coord==2047 || speed<424 || speed>1624) return;
         p[i]=((int)coord-1024)*2621; /* metre Q16 per 0.04 m */
         v[i]=((int)speed-1024)*655;  /* m/s Q16 per 0.01 m/s */
+        }
         if (nav.samples) {
             num dt=(num)((age*4295u)>>16);
             num innovation=p[i]-nav.pos[i]-MUL(nav.vel[i],dt);
-            if (innovation>N(.70) || innovation< -N(.70)) return;
+            num limit=N(.70);
+#ifdef GAZEBO_VTOL
+            if (wide) limit=N(1.75);
+#endif
+            if (innovation>limit || innovation< -limit) return;
+#ifdef GAZEBO_VTOL
+            if (wide) {
+                /* A metre-rounded absolute coordinate specifies an interval.
+                 * Integrate the two genuine velocity fixes between reports and
+                 * constrain the result to that interval rather than jumping a metre. */
+                num predicted=nav.pos[i]+MUL((nav.vel[i]+v[i])/2,dt);
+                p[i]=CLAMP(predicted,p[i]-N(.5),p[i]+N(.5));
+            }
+#endif
         }
     }
     for (unsigned i=0;i<2;++i) { nav.pos[i]=p[i]; nav.vel[i]=v[i]; }
@@ -75,6 +99,13 @@ static void position_control(uint32_t stamp) {
         num ar=right<0?-right:right,af=forward<0?-forward:forward;
         num length=ar>af ? ar+3*af/8 : af+3*ar/8;
         if (length>N(1)) { right=(right*16384)/(length>>2); forward=(forward*16384)/(length>>2); }
+#ifdef GAZEBO_VTOL
+        /* Preserve the original response through half stick. Spend the upper
+         * half of travel on 0.5 to 1.5 m/s, in the requested direction. */
+        num boost=CLAMP(length-N(.5),0,N(.5));
+        forward+=MUL(forward,boost);
+        right+=MUL(right,boost);
+#endif
         num desire[2]={MUL(c,forward)+MUL(s,right), MUL(s,forward)-MUL(c,right)};
         int moving=right || forward;
         num age=(num)(((stamp-nav.time)*4295u)>>16);
@@ -92,8 +123,15 @@ static void position_control(uint32_t stamp) {
             if (!moving) desire[i]=CLAMP(MUL(nav.anchor[i]-here,N(.65)),-N(.8),N(.8));
             /* Back off outward commands before exhausting the signed GNSS field.
              * The outer 2.9 m are reserve for braking and disturbed flight. */
-            num low=CLAMP(MUL(-N(38)-here,N(.80)),-N(1),N(.8));
-            num high=CLAMP(MUL(N(38)-here,N(.80)),-N(.8),N(1));
+#ifdef GAZEBO_VTOL
+            const num fence=N(970);
+            const num speed_limit=N(1.5);
+#else
+            const num fence=N(38);
+            const num speed_limit=N(1);
+#endif
+            num low=CLAMP(MUL(-fence-here,N(.80)),-speed_limit,N(.8));
+            num high=CLAMP(MUL(fence-here,N(.80)),-N(.8),speed_limit);
             desire[i]=CLAMP(desire[i],low,high);
             nav.slew[i]+=CLAMP(desire[i]-nav.slew[i],-dt,dt);
             num error=nav.slew[i]-nav.vel[i];

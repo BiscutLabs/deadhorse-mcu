@@ -38,6 +38,9 @@ def plot(folder):
     if assisted:
         commands = [(t,right,forward,climb,yaw,arm) for t,right,forward,_,yaw,arm,_,climb in pilot]
         labels = ("Right", "Forward", "Climb", "Left yaw", "Arm")
+        if any(sample[3] > 1400 for sample in pilot):
+            commands = [(*cmd, sample[3]) for cmd,sample in zip(commands,pilot)]
+            labels += ("Forward-flight request",)
         attitude = [(t,yaw) for t,_,_,_,_,_,yaw in samples], ("Heading",)
         position = [s[:4] for s in samples], ("East", "North", "Height")
     else:

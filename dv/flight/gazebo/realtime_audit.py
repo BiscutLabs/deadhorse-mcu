@@ -74,7 +74,19 @@ GNSS_EMPTY = (1024, 1024, 1024, 1024, 0)
 GNSS_FIELDS = ("gnss_east_m","gnss_north_m","gnss_east_m_s","gnss_north_m_s")
 
 
-def receiver_gnss(state, previous, row):
+def wide_fix_format(state, previous_stamp, wide):
+    stamp = state["gnss_sim_ns"]
+    if stamp is None or stamp == previous_stamp or state["sim_ns"]-stamp >= 150_000_000:
+        return wide
+    values = [state[k] for k in GNSS_FIELDS]
+    if not all(map(math.isfinite, values)):
+        return wide
+    pos = max(abs(v) for v in values[:2])
+    speed = max(abs(v) for v in values[2:])
+    return pos > 35 or speed > 5 or (wide and (pos >= 30 or speed >= 4))
+
+
+def receiver_gnss(state, previous, row, wide=False):
     """Reconstruct each fix, including retained, invalid and sequence-wrap cases."""
     stamp, word, seq = previous
     observed = state["gnss_sim_ns"]
@@ -84,8 +96,8 @@ def receiver_gnss(state, previous, row):
         if age < 150_000_000:
             values = [state[key] for key in GNSS_FIELDS]
             codes = [1024+round(v/lsb) if math.isfinite(v) else -1
-                     for v,lsb in zip(values,(.04,.04,.01,.01))]
-            valid = all(0 < c < 2047 for c in codes)
+                     for v,lsb in zip(values,(1.,1.,.025,.025) if wide else (.04,.04,.01,.01))]
+            valid = all(0 < c < 2047 for c in codes) and (not wide or all(24<=c<=2024 for c in codes[:2]))
             if observed != stamp and valid:
                 seq = seq % 2047 + 1
             expected = tuple([*codes,seq]) if valid else GNSS_EMPTY
@@ -150,10 +162,12 @@ def audit(folder, meta):
     last_rc_before_loss = cutoff_board_us = None
     source = meta["source"]
     pressure_state, prior_pressure = None, (None, 0, 0)
-    assisted = source in ("assisted-script","xbox-assisted","assisted-incident","assisted-reversals")
+    vtol = source in ("vtol-script","xbox-vtol") or meta.get("vtol_hover_regression",False)
+    wide = False
+    assisted = vtol or source in ("assisted-script","xbox-assisted","assisted-incident","assisted-ringdown","assisted-reversals")
     prior_gnss = (None, GNSS_EMPTY, 0)
     require(assisted or source in ("xbox","xbox-replay","scripted-crsf","altitude-script","xbox-altitude"), "unrecognized pilot source")
-    xbox = XboxReports("xbox" if source == "xbox-altitude" else source) if source in ("xbox","xbox-replay","xbox-altitude","xbox-assisted") else None
+    xbox = XboxReports("xbox" if source == "xbox-altitude" else source) if source in ("xbox","xbox-replay","xbox-altitude","xbox-assisted","xbox-vtol") else None
     outputs = XboxOutputs(meta["initial"]["time_us"]) if xbox else None
     active_stick_seen = False
     recent_ages = deque(maxlen=500)
@@ -168,7 +182,7 @@ def audit(folder, meta):
     require(clock_profile in (None,"fifo10-v1","fifo14-v1"),"unknown simulator pacing profile")
     fifo_target=10 if clock_profile=="fifo10-v1" else 14
     reserve=meta.get("sensor_playout_ns")
-    if source in ("assisted-incident","assisted-reversals"):
+    if source in ("assisted-incident","assisted-ringdown","assisted-reversals"):
         require(reserve==32_000_000 and clock_profile=="fifo14-v1","missing qualified sensor playout profile")
     if reserve is not None:
         require(reserve==32_000_000,"unrecognized sensor playout reserve")
@@ -200,7 +214,11 @@ def audit(folder, meta):
                     if (source == "xbox-altitude" or assisted) and row["phase"] != "shutdown":
                         prior_pressure, extension = controller_pressure(pressure_state, prior_pressure, row)
                         if assisted:
-                            prior_gnss,gnss = receiver_gnss(pressure_state,prior_gnss,row)
+                            if vtol:
+                                wide = wide_fix_format(pressure_state,prior_gnss[0],wide)
+                                if wide and prior_pressure[0] is not None:
+                                    extension[0] = 0x5a6
+                            prior_gnss,gnss = receiver_gnss(pressure_state,prior_gnss,row,wide)
                             require(row["channels"][7:] == extension+gnss, "assisted sensor fields differ on UART")
                     if xbox:
                         xbox.sent(seq,row["channels"],row["phase"],stamp,pressure=extension,gnss=gnss)

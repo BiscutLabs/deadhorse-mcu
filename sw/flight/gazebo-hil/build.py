@@ -19,8 +19,11 @@ def main():
     assisted=parser.add_mutually_exclusive_group()
     assisted.add_argument("--altitude-hold",action="store_true",help="500 Hz bench with pilot-selected barometric height hold")
     assisted.add_argument("--position-hold",action="store_true",help="500 Hz bench with assisted ground takeoff, velocity and position hold")
+    assisted.add_argument("--vtol",action="store_true",help="position-assisted Gazebo bench with reversible fixed-wing flight")
     parser.add_argument("--native",action="store_true",help="also build the interactive 500 Hz host reference")
     args = parser.parse_args()
+    if args.vtol:
+        args.position_hold = True
     if args.altitude_hold or args.position_hold:
         args.realtime = True
     if args.native and not args.realtime:
@@ -53,6 +56,10 @@ def main():
         inputs.append(HERE / "position.h")
     if args.native:
         inputs.append(HERE / "native_rt_io.h")
+    if args.vtol:
+        flags.extend(["-DGAZEBO_VTOL", "-fno-math-errno"])
+        sources[2]=HERE / "vtol_control_step.c"
+        inputs.extend([HERE / "vtol.h",sources[2]])
     with (out / "build.log").open("w") as log:
         def run(command):
             subprocess.run(command, cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -86,9 +93,12 @@ def main():
              f"-Wl,-Map={app}/app.map", "-T", linker, *objects, "-lgcc", "-o", elf])
         run(["riscv64-unknown-elf-objcopy", "-O", "binary", elf, app / "app.bin"])
         if args.native:
-            run(["gcc","-Os","-Wall","-Wextra","-Werror","-DGAZEBO_NATIVE_RT","-DGAZEBO_REALTIME",
-                 *[d for d in flags if d in ("-DGAZEBO_ALTITUDE","-DGAZEBO_POSITION")],*["-I"+str(d) for d in includes],
-                 *sources[1:],"-o",out/"rt-sil"])
+            native=["gcc","-Os","-Wall","-Wextra","-Werror","-DGAZEBO_NATIVE_RT","-DGAZEBO_REALTIME",
+                    *[d for d in flags if d in ("-DGAZEBO_ALTITUDE","-DGAZEBO_POSITION","-DGAZEBO_VTOL","-fno-math-errno")],
+                    *["-I"+str(d) for d in includes],*sources[1:]]
+            run([*native,"-o",out/"rt-sil"])
+            if args.vtol:
+                run([*native,"-DGAZEBO_CRSF_BYTEWISE_TEST","-o",out/"rt-bytewise"])
     syms = subprocess.check_output(["riscv64-unknown-elf-nm", "-n", elf], text=True)
     (app / "symbols").write_text(syms)
     symbols = {p[2]: int(p[0], 16) for line in syms.splitlines() if len(p := line.split()) == 3}
@@ -104,6 +114,8 @@ def main():
         profile = "gazebo-realtime-altitude500"
     if args.position_hold:
         profile = "gazebo-realtime-position500"
+    if args.vtol:
+        profile = "gazebo-realtime-vtol500"
     metadata = dict(profile=profile, sram_layout="unified", main_sram_bytes=32768,
                     application_bytes=30720, payload_bytes=len(payload), allocation=allocation,
                     sha256=hashlib.sha256(nor).hexdigest(),

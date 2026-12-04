@@ -48,9 +48,11 @@ def demands(raw, profile):
 class XboxReports:
     """Decode original report bytes/fields, independently of the live mapper."""
     def __init__(self, source):
-        check(source in ("xbox", "xbox-assisted", "xbox-replay"), "unknown Xbox source")
+        check(source in ("xbox", "xbox-assisted", "xbox-vtol", "xbox-replay"), "unknown Xbox source")
         self.live = source != "xbox-replay"
-        self.assisted = source == "xbox-assisted"
+        self.assisted = source in ("xbox-assisted", "xbox-vtol")
+        self.vtol = source == "xbox-vtol"
+        self.previous_y, self.forward_requested = None, False
         self.slot = None
         self.previous_a = None
         self.previous_low = False
@@ -142,6 +144,7 @@ class XboxReports:
         if expired or cut!=old:
             self.previous_a=None
             self.armed=self.previous_low=False
+            self.previous_y, self.forward_requested = None, False
         self.cut=cut
         return expired
 
@@ -167,6 +170,7 @@ class XboxReports:
         check(valid is reading["valid"], "raw controller validity mismatch")
         if not valid:
             self.previous_x, self.hold_requested = None, False
+            self.previous_y, self.forward_requested = None, False
             self.armed = self.previous_low = False
             self.previous_a = None
             check(row["next_radio_seq"] is None and reading["channels"] is None,
@@ -184,12 +188,21 @@ class XboxReports:
             vertical = ((rt if rt > 10 else 0) - (lt if lt > 10 else 0)) / 255
         else:
             sticks,a,low=demands(raw,profile)
+        was_armed = self.armed
         if disarm(raw,profile): self.armed = False
         elif a and self.previous_a is False and low and self.previous_low: self.armed = True
         self.previous_a, self.previous_low = a, low and not self.armed
         channels = list(map(channel,sticks))+[1811 if self.armed else 172]+[992]*11
         if self.assisted:
             channels[5:7] = [1811,channel(vertical)]
+            if self.vtol:
+                y = bool(raw[1] & 0x8000)
+                if not self.armed:
+                    self.forward_requested = False
+                elif was_armed and self.previous_y is False and y:
+                    self.forward_requested = not self.forward_requested
+                self.previous_y = y
+                channels[2] = 1811 if self.forward_requested else 172
         else:
             x = bool(raw[1] & 0x4000) if profile == XINPUT else bool(raw[6] & 4)
             if not self.armed:

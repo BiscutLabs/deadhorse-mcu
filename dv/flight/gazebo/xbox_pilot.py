@@ -96,6 +96,7 @@ class XboxPilot:
     record: object = None
     slot: int = 0
     assisted: bool = False
+    vtol: bool = False
 
     def __post_init__(self):
         if self.reader is None:
@@ -107,6 +108,8 @@ class XboxPilot:
     def reset_arm(self):
         self.previous_a = None
         self.arm_low = self.armed = False
+        self.previous_y = None
+        self.cruise_requested = False
 
     def consume(self, seconds, raw, phase=None, profile=PROFILE):
         if profile != self.profile:
@@ -136,6 +139,7 @@ class XboxPilot:
             low = throttle <= .04
             if self.assisted:
                 low = trigger <= 10 and left_trigger <= 10
+            was_armed = self.armed
             if b:
                 self.armed = False
             elif self.previous_a is False and a and low and self.arm_low:
@@ -144,7 +148,15 @@ class XboxPilot:
             self.previous_a = a
             if self.assisted:
                 climb = ((trigger if trigger > 10 else 0) - (left_trigger if left_trigger > 10 else 0)) / 255.
-                pilot = AssistedDemand(signed(left_x),signed(left_y),-signed(right_x),climb,self.armed)
+                if self.vtol:
+                    y = bool(buttons & 0x8000)
+                    if not self.armed:
+                        self.cruise_requested = False
+                    elif was_armed and y and self.previous_y is False:
+                        self.cruise_requested = not self.cruise_requested
+                    self.previous_y = y
+                pilot = AssistedDemand(signed(left_x),signed(left_y),-signed(right_x),climb,
+                                       self.armed,self.cruise_requested)
             else:
                 pilot = Pilot(roll=roll,pitch=pitch,throttle=throttle,yaw=yaw,armed=self.armed)
             label = "armed" if self.armed else "disarmed"
@@ -167,11 +179,11 @@ class XboxPilot:
 class BackgroundXbox:
     """Poll the physical pad independently; only copy a completed snapshot at each RC tick."""
     def __init__(self, slot=0, record=None, reader=None, period=.005, max_age=.040,
-                 clock=time.perf_counter_ns, assisted=False):
+                 clock=time.perf_counter_ns, assisted=False, vtol=False):
         if not 0 < period < max_age < .1:
             raise ValueError("expected 0 < poll period < maximum reading age < 100 ms")
         self.reader = WinMMPad(slot) if reader is None else reader
-        self.mapper = XboxPilot(reader=self.reader,assisted=assisted)
+        self.mapper = XboxPilot(reader=self.reader,assisted=assisted,vtol=vtol)
         self.record, self.clock = record, clock
         self.period, self.max_age_ns = period, round(max_age*1e9)
         self.lock = threading.Lock()

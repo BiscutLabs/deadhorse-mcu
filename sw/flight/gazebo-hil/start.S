@@ -2,6 +2,11 @@
 .globl _start
 _start:
     csrci mstatus, 8
+#ifdef GAZEBO_VTOL
+    /* The simulated conversion allocator uses the production single-precision FPU. */
+    li t0, 0x2000
+    csrs mstatus, t0
+#endif
     .option push
     .option norelax
     la sp, __stack_top

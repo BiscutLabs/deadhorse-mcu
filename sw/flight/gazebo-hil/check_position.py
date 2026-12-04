@@ -11,7 +11,7 @@ import subprocess
 from check_altitude import ROOT,image_digests,rc_frame
 
 
-def braking_distance(exe,origin,direction,trace,*,neutral_release=False):
+def braking_distance(exe,origin,direction,trace,*,neutral_release=False,wide=False):
     """Coupled horizontal/vertical point mass, pitch inertia and first-order rotor response."""
     dt=.002
     x,v,angle,omega=origin,0.,0.,0.
@@ -30,7 +30,8 @@ def braking_distance(exe,origin,direction,trace,*,neutral_release=False):
             sensor_history.append((x,v,height,omega,sum(f)))
             sx,sv,sh,so,sf=sensor_history.popleft()
             if i%50==0:
-                fix=[round(1024+sx/.04),1024,round(1024+sv/.01),1024,1+(i//50)%2047]
+                metre, speed = (1., .025) if wide else (.04, .01)
+                fix=[round(1024+sx/metre),1024,round(1024+sv/speed),1024,1+(i//50)%2047]
                 if min(fix[:4])<=0 or max(fix[:4])>=2047:
                     raise ValueError("outward motion exhausted the encoded GNSS range")
             forward=0 if i<1500 else direction
@@ -38,7 +39,7 @@ def braking_distance(exe,origin,direction,trace,*,neutral_release=False):
             if i%10==0: pressure=round(16*101325*(1-2.25577e-5*sh)**5.25588)
             frame=rc_frame(i>=160,0,True,.6 if 270<=i<900 else 0,
                            pressure,i//10,
-                           [(1,round(992+819*forward)),*enumerate(fix,11)])
+                           [(1,round(992+819*forward)),(7,0x5a6 if wide else 0x5a5),*enumerate(fix,11)])
             specific_force=sf/2.5
             imu=round(2048*(max(9.80665,specific_force) if sh<=0 else specific_force)/9.80665)
             mcu.stdin.write(f"0 0 {imu} 0 {round(so*16.4*180/math.pi)} 0 {frame if i%5==0 else '-'}\n")
@@ -71,8 +72,9 @@ def braking_distance(exe,origin,direction,trace,*,neutral_release=False):
 
 
 class Radio:
-    def __init__(self,east=0.):
+    def __init__(self,east=0.,*,wide=False):
         self.east=east
+        self.wide=wide
         self.rows=[]
         self.pressure_seq=2040
         self.pa=round(16*101325)
@@ -90,11 +92,13 @@ class Radio:
                 self.pa=round(16*101325*(1-2.25577e-5*height)**5.25588)
             if i%50==0 and fix=="valid":
                 self.token=self.token%2047+1
-                self.fix=[round(1024+(self.east if e is None else e)/.04),round(1024+north/.04),
-                          round(1024+ve/.01),round(1024+vn/.01),self.token]
+                metre, speed = (1., .025) if self.wide else (.04, .01)
+                self.fix=[round(1024+(self.east if e is None else e)/metre),round(1024+north/metre),
+                          round(1024+ve/speed),round(1024+vn/speed),self.token]
             words=[1024,1024,1024,1024,0] if fix=="absent" else self.fix
             axes=[(0,round(992+819*right)),(1,round(992+819*forward)),(3,round(992+819*yaw))]
-            frame=rc_frame(armed,0,True,climb,self.pa,self.pressure_seq,[*axes,*enumerate(words,11)])
+            frame=rc_frame(armed,0,True,climb,self.pa,self.pressure_seq,
+                           [*axes,(7,0x5a6 if self.wide else 0x5a5),*enumerate(words,11)])
             self.rows.append(f"0 0 2048 0 0 {gyro} "+(frame if radio and i%5==0 else "-"))
         return first
 

@@ -247,7 +247,7 @@ def replay_schedule(inputs,poses,first):
     return max_late
 
 
-def score_incident(flight,original,original_epoch):
+def replay_offsets(flight,original,original_epoch):
     inputs=flight.radio[:-1]  # The runner sends its own final shutdown frame after the original emergency.
     require(flight.radio[-1].journal["phase"]=="shutdown" and len(inputs)==len(original),"incident input count differs")
     offsets=[]
@@ -261,6 +261,11 @@ def score_incident(flight,original,original_epoch):
         offsets.append(new.at-inputs[0].at-elapsed)
     # Wire timestamps live in separate physical sessions. Report residual relative to first received frame.
     require(all(a.at<b.at for a,b in zip(inputs,inputs[1:])),"out-of-order incident inputs")
+    return inputs,offsets
+
+
+def score_incident(flight,original,original_epoch):
+    inputs,offsets=replay_offsets(flight,original,original_epoch)
     require(original[-1].seq==0xfffffffe and len(inputs)>=2330,"missing original emergency or postincident triggers")
     # These source sequence boundaries describe the actual full-right press and following neutral interval.
     origin=inputs[0].at
@@ -378,18 +383,28 @@ def score_reversals(flight):
 
 def audit(folder,meta):
     source=meta["source"]
-    require(source in ("assisted-incident","assisted-reversals"),"unrecognized incident regression source")
+    require(source in ("assisted-incident","assisted-ringdown","assisted-reversals"),"unrecognized incident regression source")
     result=common.audit(folder,meta)
     raw=evidence(folder,meta)
     flight=Flight(raw)
-    if source=="assisted-incident":
+    if source in ("assisted-incident","assisted-ringdown"):
         origin=ROOT/meta["incident_capture"]
         orig_meta=json.loads((origin/"result.json").read_bytes())
         require(orig_meta["source"]=="xbox-assisted" and
                 (orig_meta["events.jsonl_sha256"],orig_meta["uart.wire_sha256"])==
                 (meta["incident_events_sha256"],meta["incident_wire_sha256"]),"incident capture provenance mismatch")
         old=evidence(origin,orig_meta,original=True)
-        checks,metrics=score_incident(flight,old[0],orig_meta["initial"]["time_us"])
+        if source == "assisted-ringdown":
+            from hover_ringdown import board_frames, compare_windows, evaluate
+            inputs, offsets = replay_offsets(flight, old[0], orig_meta["initial"]["time_us"])
+            reference = evaluate(board_frames(origin, orig_meta))
+            attitude = compare_windows(evaluate(board_frames(folder, meta)),reference["windows"])
+            checks = dict(attitude["checks"], original_receiver_channels=True,
+                          receiver_timing_replay=max(map(abs, offsets))<=20000)
+            metrics = dict(ringdown=attitude, replayed_frames=len(inputs),
+                           max_wire_epoch_error_us=max(map(abs, offsets)))
+        else:
+            checks,metrics=score_incident(flight,old[0],orig_meta["initial"]["time_us"])
         metrics["max_source_schedule_lateness_us"]=replay_schedule(flight.radio[:-1],raw[3],15)
         checks["first_eligible_post_go_epochs"]=True
         challenge=source_delay(raw[3],old[3],meta)

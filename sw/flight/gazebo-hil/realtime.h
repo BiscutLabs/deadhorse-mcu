@@ -37,8 +37,18 @@ volatile uint32_t rt_releases, rt_updates, rt_misses, rt_bad_crc, rt_peak_rx;
 #ifdef GAZEBO_ALTITUDE
 #include "altitude.h"
 #endif
+#ifdef GAZEBO_VTOL
+#include "vtol.h"
+#endif
 
 static void receiver_packet(void) {
+#if defined(GAZEBO_NATIVE_RT) && defined(GAZEBO_VTOL)
+    if (getenv("DH_CRSF_TRACE")) {
+        fprintf(stderr,"RC %u %u ",now(),rt_bad_crc);
+        for (unsigned i=0;i+1u<length;++i) fprintf(stderr,"%02x",packet[i]);
+        fputc('\n',stderr);
+    }
+#endif
     if (packet[0]==0x14 && length>=12 && !packet[3]) { cut=1; low_seen=arm_edge=0; return; }
     if (packet[0]!=0x16 || length<24) return;
 #ifdef GAZEBO_POSITION
@@ -57,7 +67,12 @@ static void receiver_packet(void) {
 #endif
 #ifdef GAZEBO_POSITION
     position_receiver(rc_stamp);
+#ifdef GAZEBO_VTOL
+    vtol_receiver(rc_stamp);
+    if ((!armed && stick[2]>240) || stick[5]<=1400) { cut=1; arm_edge=low_seen=0; return; }
+#else
     if (stick[2]>240 || stick[5]<=1400) { cut=1; arm_edge=low_seen=0; return; }
+#endif
     if (!position_centered(stick[6]) && !armed) { arm_edge=low_seen=0; return; }
 #endif
     if (stick[4]<600) {
@@ -83,9 +98,43 @@ static void receiver_byte(uint8_t b) {
     phase=0;
 }
 
+#if defined(GAZEBO_VTOL) && !defined(GAZEBO_CRSF_BYTEWISE_TEST)
+static void receiver_span(const volatile uint8_t *bytes,unsigned size) {
+    while (size) {
+        /* Complete, contiguous RC frames are common at 420 kbaud. Validate
+         * every byte before applying the frame. The byte parser carries prefix
+         * and partial-frame state across DMA ring wraps and timer releases. */
+        if (size>=26 && !phase && bytes[0]==0xc8 && bytes[1]==24 && bytes[2]==0x16) {
+            uint8_t rem=0;
+            #pragma GCC unroll 23
+            for (unsigned i=0;i<23;++i) {
+                uint8_t b=bytes[i+2];
+                packet[i]=b;
+                rem=crc_table[rem^b];
+            }
+            length=24;
+            if (rem==bytes[25]) receiver_packet(); else ++rt_bad_crc;
+            bytes+=26; size-=26;
+        } else {
+            receiver_byte(*bytes++);
+            --size;
+        }
+    }
+}
+#endif
+
 static void receive_radio(void) {
 #ifdef GAZEBO_NATIVE_RT
+#if defined(GAZEBO_VTOL) && !defined(GAZEBO_CRSF_BYTEWISE_TEST)
+    static unsigned ring_offset;
+    unsigned first=256-ring_offset;
+    if (first>native_rx_count) first=native_rx_count;
+    receiver_span(native_rx,first);
+    receiver_span(native_rx+first,native_rx_count-first);
+    ring_offset=(ring_offset+native_rx_count)&255;
+#else
     for (unsigned n=0;n<native_rx_count;++n) receiver_byte(native_rx[n]);
+#endif
 #else
     uint32_t available, stamp=now();
     uint32_t errors=UART1(DH_UART_EVENTS_OFFSET)&(DH_UART_EVENTS_FRAMING_ERROR_MASK |
@@ -98,7 +147,14 @@ static void receive_radio(void) {
         if (!dh_dma_ring_advance(&radio,available)) hil_stop();
     } else {
         if (available>rt_peak_rx) rt_peak_rx=available;
+#ifdef GAZEBO_VTOL
+        unsigned first=256-(radio.read&255);
+        if (first>available) first=available;
+        receiver_span(radio_bytes+(radio.read&255),first);
+        receiver_span(radio_bytes,available-first);
+#else
         for (unsigned n=0;n<available;++n) receiver_byte(radio_bytes[(radio.read+n)&255]);
+#endif
         if (available && !dh_dma_ring_advance(&radio,available)) hil_stop();
     }
     drain_stamp=stamp;
@@ -120,6 +176,9 @@ __attribute__((interrupt("machine"), aligned(4))) void rt_timer_irq(void) {
 #endif
 
 static void disarm(void) {
+#ifdef GAZEBO_VTOL
+    vtol_disarm();
+#endif
 #ifdef GAZEBO_POSITION
     position_disarm();
 #endif
@@ -140,7 +199,16 @@ static void pilot_command(void) {
 #ifdef GAZEBO_POSITION
     uint32_t stamp=now();
     /* Keep the slower horizontal work on a release between vertical updates. */
-    if (!alt.scheduled || (int32_t)(stamp-alt.next_control)<0) position_control(stamp);
+    if (!alt.scheduled || (int32_t)(stamp-alt.next_control)<0) {
+#ifdef GAZEBO_VTOL
+        if (wing.active) vtol_control(stamp);
+        else
+#endif
+        position_control(stamp);
+    }
+#ifdef GAZEBO_VTOL
+    if (wing.active && wing.valid) { input.thrust=0; return; }
+#endif
     qf qx=NTOQ(nav.roll_half), qy=NTOQ(nav.pitch_half);
     num z=nav.flying && !position_centered(stick[3]) ?
           MUL(CLAMP(((int)stick[3]-RC_MID)*80,-N(1),N(1)),N(.8)) : 0;
@@ -187,6 +255,14 @@ static void update_actuators(void) {
 #ifdef GAZEBO_ALTITUDE
     altitude_control(now());
     if (cut) { disarm(); return; }
+#endif
+#ifdef GAZEBO_VTOL
+    if (wing.active && wing.valid) {
+        vtol_observe(&input,&controller);
+        publish(&wing.out);
+        ++rt_updates;
+        return;
+    }
 #endif
     control_step(&input,&controller,&out);
 #ifdef GAZEBO_ALTITUDE
@@ -257,7 +333,10 @@ static void rt_run(void) {
     controller.p.hov[1].kp=N(.32);
     for (unsigned i=0;i<2;++i) {
         controller.p.hov[i].ki_dt=N(.12*.002);
-        controller.p.hov[i].kd_dt=0;
+        /* Lead the filtered gyro by 30 ms to damp the measured delayed
+         * pitch and roll response without predicting a fresh IMU sample. */
+        controller.p.hov[i].kd_dt=MUL(controller.p.hov[i].kp,N(.030/.002));
+        controller.p.hov[i].d_alpha=N(.12);
         controller.p.hov[i].kff=0;
         controller.p.att_kp_h[i]=N(8);
     }

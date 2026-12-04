@@ -55,9 +55,11 @@ class AssistedDemand:
     yaw_left: float = 0.
     climb: float = 0.
     armed: bool = False
+    cruise_requested: bool = False
 
     def channels(self):
-        return (stick(self.right), stick(self.forward), LOW, stick(self.yaw_left),
+        mode = HIGH if self.armed and self.cruise_requested else LOW
+        return (stick(self.right), stick(self.forward), mode, stick(self.yaw_left),
                 HIGH if self.armed else LOW, HIGH, stick(self.climb), *([CENTER] * 9))
 
 

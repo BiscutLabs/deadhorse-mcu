@@ -18,6 +18,12 @@
 static void check(bool ok,const char *s) {if (!ok) throw std::runtime_error(s);}
 constexpr uint64_t ticks_us=96;
 using Channels=std::array<uint16_t,16>;
+#ifdef VTOL_TIMING
+#include "vtol_timing.hh"
+constexpr bool vtol_timing=true;
+#else
+constexpr bool vtol_timing=false;
+#endif
 
 static uint8_t crc(const std::vector<uint8_t> &v) {
     unsigned c=0;
@@ -39,6 +45,9 @@ struct Receiver {
     void command(unsigned ms,unsigned roll,unsigned pitch,unsigned throttle,unsigned yaw,
                  bool high, bool corrupt=false) {
         Channels ch; ch.fill(992);ch[0]=roll;ch[1]=pitch;ch[2]=throttle;ch[3]=yaw;ch[4]=high?1811:172;
+#ifdef VTOL_TIMING
+        vtol_channels(ch,ms);
+#endif
         std::vector<uint8_t> bytes{0xc8,24,0x16};bytes.resize(25);
         for (unsigned i=0;i<16;++i) for(unsigned b=0;b<11;++b) {
             unsigned bit=11*i+b;
@@ -47,6 +56,9 @@ struct Receiver {
         bytes.push_back(crc(bytes)^corrupt);add(ms,bytes);
     }
     Receiver() {
+#ifdef VTOL_TIMING
+        vtol_script(*this); return;
+#endif
         command(2,992,992,172,992,true);   // cold high switch must stay off
         command(12,992,992,172,992,false);
         command(22,992,992,172,992,true,true); // bad CRC must stay off
@@ -123,12 +135,12 @@ int main(int argc,char **argv) try {
     std::deque<Beat> dma;
     Receiver rc;
     pulses<<"time_us,ch,width_us\n";metrics<<"time_us,kind,value\n";
-    for(uint64_t tick=1;tick<170'000'000;++tick) {
+    for(uint64_t tick=1;tick<(vtol_timing?480'000'000:170'000'000);++tick) {
         uint64_t rel=epoch?tick-epoch:0;
         unsigned us=rel/ticks_us;
         if(epoch) {
             d.pins_uartRx_1=rc.pin(rel);
-            if(rel && rel%(2000*ticks_us)==0 && !(us>=146000 && us<160000)) {
+            if(rel && rel%(2000*ticks_us)==0 && (vtol_timing || !(us>=146000 && us<160000))) {
                 if(pending && prev_oe)++late_samples;
                 pending=true; ++count;
             }
@@ -148,7 +160,7 @@ int main(int argc,char **argv) try {
         if(!cs&&prev_cs) {
             bits=mosi=miso=cmd=0;last_sclk=0;latch=pending;
             payload.fill(0);payload[7]=8; // external zero-rate, +1 g accel XYZ
-            if(us>=208000 && us<216000) {payload[8]=0x60;payload[9]=9;} // +2400 gyro X
+            if(!vtol_timing && us>=208000 && us<216000) {payload[8]=0x60;payload[9]=9;} // +2400 gyro X
             payload[14]=count&255;payload[15]=(count>>8)&255;
         }
         if(!cs&&!prev_clk&&clk) {
@@ -201,6 +213,7 @@ int main(int argc,char **argv) try {
                     check(!publication_due,"healthy timer job did not publish before next release");
                     publication_due=(us>=36000&&us<90000)||(us>=126000&&us<144000)||
                                     (us>=186000&&us<300000)||(us>=366000&&us<400000);
+                    if(vtol_timing) publication_due=us>=80000&&us<2590000;
                     if(last_irq&&prev_oe){unsigned interval=cycles-last_irq;min_irq=std::min(min_irq,interval);max_irq=std::max(max_irq,interval);}
                     last_irq=cycles;irq_cycles=cycles;++irq_count;++armed_irqs;
                 }
@@ -214,6 +227,7 @@ int main(int argc,char **argv) try {
                     if(a==0x40030014&&v==511&&prev_oe) {
                         check(last_irq&&last_dma>last_irq && cycles-last_irq<16000,"publication without timely fresh DMA");
                         service_max=std::max(service_max,unsigned(cycles-last_irq));++armed_publishes;
+                        if(vtol_timing) metrics<<us<<",publish_cycles,"<<(cycles-last_irq)<<"\n";
                         publication_due=false;
                     }
                 }
@@ -235,7 +249,7 @@ int main(int argc,char **argv) try {
             if(!(oe&b))rise[c]=0;
         }
         prev_oe=oe;prev_levels=levels;
-        if(epoch&&us>=410000) {
+        if(epoch&&us>=(vtol_timing?2710000u:410000u)) {
             check(serial_bytes==rc.all.size()&&bursts>100&&irq_count>65&&bad_crc==1&&peak_rx>=80,
                   "missing receiver saturation, IMU or interrupt coverage");
             check(!misses&&!late_samples&&spi_max<1200&&min_sp>=sym["__stack_bottom"],"missed release, input or stack budget");

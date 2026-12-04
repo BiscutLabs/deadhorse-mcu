@@ -23,6 +23,14 @@ Leave the USB JTAG and J13 USB–UART cables connected. This bench uses the boar
 
 ## Run from the workstation
 
+### Xbox hover and fixed-wing bench profile
+
+The transition-capable firmware uses the `xbox-vtol` pilot source. The existing `xbox-assisted` launch command also selects this mapping when given a VTOL image. Press A with both triggers released to arm, then squeeze RT to climb. A fresh Y press from settled hover at least 3 m above the pad requests forward flight. Releasing Y leaves the request active. Left stick sideways commands a turn in cruise. Center the stick to level out and hold the new course. RT and LT still command climb and descent. Press Y again to request hover. B disarms. The recorded CH3 switch is the pilot's request. The physical rear-motor pulse, front hinge angles and wing load show whether the aircraft actually reached wing-borne flight.
+
+The headless `vtol-script` scenario requests the same two modes using external receiver frames. It captures the measured actuator pins and drives the Gazebo plant from those pulses. `assisted-ringdown --incident-capture <original-xbox-capture>` replays the original pilot inputs and checks the measured attitude after stick release. Use `--vtol-hover` when running an assisted hover regression on the transition-capable image.
+
+The transition profile carries simulated GPS on the bench receiver link. At a fresh fix beyond 35 m or 5 m/s on either horizontal axis, it selects a range of 1 m per position count and 0.025 m/s per velocity count. Below 30 m and 4 m/s on both axes it returns to the fine range. CH8 tags the scale with 0x5a6 or 0x5a5 respectively, and CH16 identifies each new fix. Pressure retains its original units. The host sends the observations through MCU UART1 and its DMA ring. The native Gazebo wing load and airspeed are recorded for the independent flight check.
+
 ### Xbox position-assisted flight
 
 Use `realtime.py --pilot xbox-assisted --bench-release <release.json> --firmware <position-build>/board-app/slot-a.flash --output <fresh-build-directory>` with the running Nexys fixture. The interactive session defaults to 15 minutes. Use `--duration` to choose another length. The loader checks the firmware profile and image digest before the MCU boots. This mode uses independent XInput trigger axes on the Bluetooth Xbox 1708.

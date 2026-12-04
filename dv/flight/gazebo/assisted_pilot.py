@@ -34,6 +34,20 @@ REVERSALS = (
     ("full-right-again", 4., AssistedDemand(right=1.,armed=True)), ("neutral-right", 5., ARMED),
 )
 
+# CH3 is the same latched request produced by an Xbox Y press. No phase is
+# selected by simulator truth or by the firmware's measured outputs.
+VTOL = (
+    ("pad", 1., DISARMED), ("arm", 1.2, ARMED),
+    ("climb", 7., AssistedDemand(climb=.8, armed=True)),
+    ("set-course", 2., AssistedDemand(yaw_left=.25, armed=True)), ("hover", 6., ARMED),
+    ("request-forward", 17., AssistedDemand(armed=True, cruise_requested=True)),
+    ("wing-right", 4., AssistedDemand(right=.8, armed=True, cruise_requested=True)),
+    ("wing-hold-right", 3., AssistedDemand(armed=True, cruise_requested=True)),
+    ("wing-left", 4., AssistedDemand(right=-.8, armed=True, cruise_requested=True)),
+    ("wing-hold-left", 5., AssistedDemand(armed=True, cruise_requested=True)),
+    ("request-hover", 32., ARMED),
+)
+
 
 def scripted(seconds, scenario=SCENARIO):
     end = 0.
@@ -45,12 +59,14 @@ def scripted(seconds, scenario=SCENARIO):
 
 
 class AssistedRadio:
-    def __init__(self, gamepad=None, scenario=SCENARIO):
+    def __init__(self, gamepad=None, scenario=SCENARIO, vtol=False):
         self.gamepad = gamepad
         self.scenario = scenario
         self.pressure = AltitudeRadio()
         self.gnss_stamp = None
         self.gnss_counter = 0
+        self.vtol = vtol
+        self.wide = False
         self.gnss_word = (1024, 1024, 1024, 1024, 0)
         self.diagnostics = {}
         if gamepad:
@@ -66,10 +82,21 @@ class AssistedRadio:
         if age >= 150_000_000:
             return
         self.gnss_stamp = stamp
-        scaled = (state["gnss_east_m"] / .04, state["gnss_north_m"] / .04,
-                  state["gnss_east_m_s"] / .01, state["gnss_north_m_s"] / .01)
+        x, y = state["gnss_east_m"], state["gnss_north_m"]
+        vx, vy = state["gnss_east_m_s"], state["gnss_north_m_s"]
+        if self.vtol and all(map(math.isfinite, (x, y, vx, vy))):
+            # Only a fresh fix changes the scale. Hysteresis keeps the
+            # pressure marker and all four retained GNSS words consistent.
+            distance, speed = max(abs(x),abs(y)), max(abs(vx),abs(vy))
+            if distance > 35 or speed > 5:
+                self.wide = True
+            elif distance < 30 and speed < 4:
+                self.wide = False
+        step_m, step_m_s = (1., .025) if self.wide else (.04, .01)
+        scaled = (x/step_m, y/step_m, vx/step_m_s, vy/step_m_s)
         # Endpoints are reserved. Never turn an out-of-range fix into a stationary edge.
-        if not all(math.isfinite(v) and 0 < round(v)+1024 < 2047 for v in scaled):
+        if (not all(math.isfinite(v) and 0 < round(v)+1024 < 2047 for v in scaled)
+                or (self.wide and any(abs(round(v)) > 1000 for v in scaled[:2]))):
             self.gnss_word = (1024, 1024, 1024, 1024, 0)
             return
         self.gnss_counter = self.gnss_counter % 2047 + 1
@@ -90,4 +117,7 @@ class AssistedRadio:
         self.measure_fix(state)
         self.diagnostics = dict(pressure_sim_ns=self.pressure.pressure_stamp, pressure_raw=self.pressure.pressure_word,
                                 gnss_sim_ns=self.gnss_stamp, gnss_word=self.gnss_word)
-        return AltitudeFrame((*channels[:7], *self.pressure.pressure_channels(), *self.gnss_word))
+        tag,*pressure = self.pressure.pressure_channels()
+        if self.wide and tag == 0x5a5:
+            tag = 0x5a6
+        return AltitudeFrame((*channels[:7],tag,*pressure,*self.gnss_word))

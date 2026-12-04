@@ -19,10 +19,13 @@ from run import program
 from sensor_playout import SensorPlayout, source_delays
 
 PREFILL = 10  # 20 ms flight operating point. The separate 14-slot stress profile uses 28 ms.
-ASSISTED_SOURCES = ("assisted-script", "xbox-assisted", "assisted-incident", "assisted-reversals")
+RECORDED_SOURCES = ("assisted-incident", "assisted-ringdown")
+VTOL_SOURCES = ("vtol-script", "xbox-vtol")
+ASSISTED_SOURCES = (*VTOL_SOURCES, "assisted-script", "xbox-assisted", "assisted-reversals", *RECORDED_SOURCES)
 FLIGHT_PROFILES = {
     "altitude-script": "gazebo-realtime-altitude500", "xbox-altitude": "gazebo-realtime-altitude500",
     **dict.fromkeys(ASSISTED_SOURCES, "gazebo-realtime-position500"),
+    **dict.fromkeys(VTOL_SOURCES, "gazebo-realtime-vtol500"),
 }
 
 
@@ -225,6 +228,9 @@ def capture(args, pilot_source=scripted_pilot):
     report = dict(status="failed", source=args.source, duration_s=args.duration,
                   wall_pacing=f"fifo{args.fifo_target}-v1",
                   commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    vtol_hover = getattr(args,"vtol_hover",False)
+    if vtol_hover:
+        report["vtol_hover_regression"] = True
     sources = [p for sub in (ROOT / "dv/flight/gazebo", ROOT / "sw/flight")
                for p in sub.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
     report["source_sha256"] = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -233,7 +239,7 @@ def capture(args, pilot_source=scripted_pilot):
         playout = SensorPlayout() if args.source in ASSISTED_SOURCES else None
         if playout:
             report["sensor_playout_ns"] = playout.reserve_ns
-        if args.source == "assisted-incident":
+        if args.source in RECORDED_SOURCES:
             original = args.incident_capture.resolve()
             report["incident_capture"] = original.relative_to(ROOT).as_posix()
             origin_receipt = json.loads((original / "result.json").read_bytes())
@@ -250,7 +256,7 @@ def capture(args, pilot_source=scripted_pilot):
                 report.update(program(args.bitstream,folder,realtime=True,reloadable_release=bench_release))
             report["loader"] = prepare(args.port,folder,bench_release,args.firmware,
                                        force_stop=getattr(args,"force_stop",False),
-                                       required_profile=FLIGHT_PROFILES.get(args.source))
+                                       required_profile="gazebo-realtime-vtol500" if vtol_hover else FLIGHT_PROFILES.get(args.source))
         else:
             report.update(program(args.bitstream, folder, realtime=True))
         with ExitStack() as stack:
@@ -303,8 +309,10 @@ def capture(args, pilot_source=scripted_pilot):
                                   "view/" + plant.runtime.snapshot())
             events.flush()
             plant.runtime.execute("python3", GZ + "/plot_live.py", plant.runtime.output)
-        if args.source in ("assisted-incident", "assisted-reversals"):
+        if args.source in (*RECORDED_SOURCES, "assisted-reversals"):
             from incident_audit import audit
+        elif args.source == "vtol-script":
+            from vtol_audit import audit
         elif args.source == "assisted-script":
             from assisted_audit import audit
         elif args.source == "altitude-script":
@@ -335,6 +343,8 @@ def main():
     parser.add_argument("--pilot", choices=("script", "xbox", "xbox-replay", *FLIGHT_PROFILES), default="script")
     parser.add_argument("--slot", type=int, default=0, help="Windows game controller index")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--vtol-hover", action="store_true",
+                        help="run an assisted hover regression on the transition-capable firmware")
     parser.add_argument("--incident-capture",type=Path,help="original physical Xbox session for assisted-incident replay")
     parser.add_argument("--replay-sensor-delays",action="store_true",help="withhold fresh incident replay samples according to the recorded sensor availability")
     parser.add_argument("--fifo-target",type=int,choices=(10,14),
@@ -344,18 +354,29 @@ def main():
         parser.error("use --bitstream for the fixed fixture or both --bench-release and --firmware for the loader")
     if args.force_stop and not args.bench_release:
         parser.error("--force-stop applies to a reloadable fixture")
+    if args.pilot == "xbox-assisted" and args.firmware:
+        # Existing launch commands select the matching Xbox mapping when the
+        # user upgrades the firmware. The loader still verifies the image hash.
+        manifest = args.firmware.with_name("expected.json")
+        if manifest.is_file() and json.loads(manifest.read_bytes()).get("profile") == FLIGHT_PROFILES["xbox-vtol"]:
+            args.pilot = "xbox-vtol"
     args.source = "scripted-crsf" if args.pilot == "script" else args.pilot
+    if args.vtol_hover and args.source not in (*RECORDED_SOURCES, "assisted-script","assisted-reversals"):
+        parser.error("--vtol-hover requires an assisted hover regression source")
     if args.fifo_target is None:
         args.fifo_target = 14 if args.source in ASSISTED_SOURCES else PREFILL
-    if args.source in ("assisted-incident", "assisted-reversals") and args.fifo_target != 14:
+    if args.source in (*RECORDED_SOURCES, "assisted-reversals") and args.fifo_target != 14:
         parser.error("the assisted replay checks require a 14-sample FIFO target")
-    if (args.source == "assisted-incident") != bool(args.incident_capture):
-        parser.error("assisted-incident requires --incident-capture")
+    if (args.source in RECORDED_SOURCES) != bool(args.incident_capture):
+        parser.error("recorded flight modes require --incident-capture")
     if args.replay_sensor_delays and args.source != "assisted-incident":
         parser.error("--replay-sensor-delays requires assisted-incident")
-    if args.source == "assisted-incident":
+    if args.source in RECORDED_SOURCES:
         from assisted_incident import IncidentRadio
         source = IncidentRadio.from_capture(args.incident_capture)
+        if args.vtol_hover:
+            from assisted_pilot import AssistedRadio
+            source.extension = AssistedRadio(vtol=True)
         if args.duration is None:
             args.duration = source.duration_s
         if args.duration < source.duration_s:
@@ -364,26 +385,30 @@ def main():
         parser.error("hold sessions require a running reloadable fixture, --bench-release and --firmware")
     if args.duration is None:
         args.duration = {"xbox": 300, "xbox-altitude": 300, "altitude-script": 85,
-                         "xbox-assisted": 900, "assisted-script": 85, "assisted-reversals": 55}.get(args.pilot, 10)
+                         "xbox-assisted": 900, "xbox-vtol": 900, "vtol-script": 85, "assisted-script": 85, "assisted-reversals": 55}.get(args.pilot, 10)
     if not 10 <= args.duration <= 3600:
         parser.error("use 10 to 3600 seconds to cover the receiver-loss scenario")
     if args.pilot == "altitude-script":
         from altitude_pilot import AltitudeRadio
         return capture(args, AltitudeRadio())
+    if args.pilot == "vtol-script":
+        from assisted_pilot import AssistedRadio, VTOL
+        return capture(args, AssistedRadio(scenario=VTOL, vtol=True))
     if args.pilot == "assisted-script":
         from assisted_pilot import AssistedRadio
-        return capture(args, AssistedRadio())
+        return capture(args, AssistedRadio(vtol=args.vtol_hover))
     if args.pilot == "assisted-reversals":
         from assisted_pilot import AssistedRadio, REVERSALS
-        return capture(args, AssistedRadio(scenario=REVERSALS))
-    if args.pilot == "assisted-incident":
+        return capture(args, AssistedRadio(scenario=REVERSALS,vtol=args.vtol_hover))
+    if args.pilot in RECORDED_SOURCES:
         return capture(args, source)
-    if args.pilot in ("xbox", "xbox-altitude", "xbox-assisted"):
+    if args.pilot in ("xbox", "xbox-altitude", "xbox-assisted", "xbox-vtol"):
         from xbox_pilot import BackgroundXbox
-        with BackgroundXbox(slot=args.slot, assisted=args.pilot == "xbox-assisted") as source:
-            if args.pilot == "xbox-assisted":
+        with BackgroundXbox(slot=args.slot, assisted=args.pilot in ("xbox-assisted","xbox-vtol"),
+                           vtol=args.pilot == "xbox-vtol") as source:
+            if args.pilot in ("xbox-assisted","xbox-vtol"):
                 from assisted_pilot import AssistedRadio
-                return capture(args, AssistedRadio(source))
+                return capture(args, AssistedRadio(source,vtol=args.pilot=="xbox-vtol"))
             if args.pilot == "xbox-altitude":
                 from altitude_pilot import AltitudeRadio
                 return capture(args, AltitudeRadio(source))
