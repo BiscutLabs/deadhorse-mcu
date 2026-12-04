@@ -117,6 +117,20 @@ class LoaderTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"65536"):
                 inputs(release,flash)
 
+    def test_altitude_session_rejects_wrong_application_before_opening_device(self):
+        BUILD.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp, patch("firmware_upload.StreamLink") as port:
+            folder = Path(tmp)
+            release, flash = folder/"release.json", folder/"slot-a.flash"
+            release.write_text("{}")
+            flash.write_bytes(self.image)
+            profile = "gazebo-realtime-altitude500"
+            for name, sha in (("manual", hashlib.sha256(self.image).hexdigest()), (profile, "0"*64)):
+                (folder/"expected.json").write_text(json.dumps(dict(profile=name,sha256=sha)))
+                with self.assertRaisesRegex(ValueError,"build metadata"):
+                    prepare("test",folder,release,flash,required_profile=profile)
+            port.assert_not_called()
+
     def test_larger_flash_requires_complete_geometry_and_erased_tail(self):
         logical = bytearray(b"\xff"*131072)
         struct.pack_into("<7I",logical,0,0x32425352,2,32768,131072,36864,69632,4096)

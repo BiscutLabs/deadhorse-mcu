@@ -23,6 +23,26 @@ Leave the USB JTAG and J13 USB–UART cables connected. This bench uses the boar
 
 ## Run from the workstation
 
+### Xbox position-assisted flight
+
+Use `realtime.py --pilot xbox-assisted --bench-release <release.json> --firmware <position-build>/board-app/slot-a.flash --output <fresh-build-directory>` with the running Nexys fixture. The interactive session defaults to 15 minutes. Use `--duration` to choose another length. The loader checks the firmware profile and image digest before the MCU boots. This mode uses independent XInput trigger axes on the Bluetooth Xbox 1708.
+
+| Control | Command |
+| --- | --- |
+| A, both triggers released | Arm on the pad. The motors stay at idle until a deliberate climb command. |
+| RT / LT | Squeeze RT to climb, LT to descend. Releasing both brakes vertical motion and holds the resulting height. Equal trigger travel cancels. |
+| Left stick | Move forward, back, left or right relative to the aircraft's heading. Center it to brake and hold the stopping position. |
+| Right stick left/right | Rotate left/right. Center it to hold heading. Up/down has no assignment. |
+| B | Disarm immediately. |
+
+The MCU calculates attitude, collective and horizontal corrections. Gazebo supplies independent GNSS and pressure observations over the bench receiver and IMU samples through SPI. The airframe starts with its nose pointing east. With center sticks the controller can tilt briefly to brake or correct drift. The position and speed limits of the simulated GNSS receiver are documented in the [live protocol](live.md).
+
+### Altitude-only regression and manual collective
+
+For simulated altitude hold, use `realtime.py --pilot altitude-script --headless --bench-release <release.json> --firmware <slot-a.flash> --port COM3 --output <fresh-build-directory>` against the running reloadable fixture. It uploads the altitude application over J13, verifies flash readback and boots the MCU. Gazebo supplies external pressure over spare bench receiver channels and IMU axes over the fixture SPI peer. All nine captured actuator outputs drive the model.
+
+For an interactive 3D session, select `--pilot xbox-altitude` and omit `--headless`. Release RT and press A to arm. Use RT to lift off, steady the aircraft, center the left stick and tap X to request height hold. In hold, RT can be released. Left stick forward/back commands climb/descent; center it to stop and hold. Right stick commands attitude, and left/right on the left stick commands yaw. Tap X again to request manual collective, then match RT to the current thrust. B disarms. This fixture has no on-screen confirmation of MCU mode acceptance. Horizontal drift is possible.
+
 Use Docker Desktop with Linux containers and WSLg, Python with pyserial, and Vivado on PATH. For a Linux X11 session the runner also recognizes DISPLAY and XAUTHORITY. The desktop launches the GUI by default. Use `--headless` for an unattended recording. Each command needs a fresh output directory under `build/`. The simulator image is pinned in [environment.json](environment.json). [Gazebo Harmonic GUI controls](https://gazebosim.org/docs/harmonic/gui/)
 
 ```powershell

@@ -14,10 +14,12 @@ from runtime import GZ, HERE, Runtime
 PORT = 49081
 COMMAND = struct.Struct("<4s4Q9H")
 STATE = struct.Struct("<4s10Q3I9H27f")
+PRESSURE = struct.Struct("<Qd")
+GNSS = struct.Struct("<Q5d")
 ZERO = (0,) * 9
 
 
-def write_world(path, token):
+def write_world(path, token, navigation=False):
     tree = ET.parse(HERE / "stallion.sdf")
     world = tree.find("world")
     world.find("physics/max_step_size").text = "0.002"
@@ -32,6 +34,12 @@ def write_world(path, token):
     for uri in plant.findall(".//mesh/uri"):
         uri.text = GZ + "/" + uri.text
     plugin = plant.find('./plugin[@name="stallion::Plant"]')
+    if navigation:
+        ET.SubElement(plugin, "navigation").text = "true"
+    else:
+        body = plant.find('./link[@name="body"]')
+        body.remove(body.find('./sensor[@type="navsat"]'))
+        world.remove(world.find('./plugin[@name="gz::sim::systems::NavSat"]'))
     ET.SubElement(plugin, "live_port").text = str(PORT)
     ET.SubElement(plugin, "session").text = str(token)
     body = plant.find('./link[@name="body"]')
@@ -46,15 +54,42 @@ def write_world(path, token):
 
 def decode(data, token, arrival):
     (tag, session, seq, sim, deadline, post, sent, received, applied, accepted_at,
-     commanded_at, flags, rejected, skipped, *values) = STATE.unpack(data)
-    if tag != b"SLS1" or session != token:
+     commanded_at, flags, rejected, skipped, *values) = STATE.unpack_from(data)
+    sizes = {b"SLS1": STATE.size, b"SLS2": STATE.size+PRESSURE.size,
+             b"SLS3": STATE.size+PRESSURE.size+GNSS.size}
+    if session != token or len(data) != sizes.get(tag):
         raise ValueError("Unexpected live plant session")
+    pressure_ns=pressure_pa=None
+    if tag!=b"SLS1":
+        stamp,pa=PRESSURE.unpack_from(data,STATE.size)
+        if stamp!=2**64-1:
+            if stamp>sim or not math.isfinite(pa) or pa<=0:
+                raise ValueError("Invalid native pressure timestamp or pressure")
+            pressure_ns,pressure_pa=stamp,pa
+    navigation = {}
+    if tag==b"SLS3":
+        fix,lat,lon,alt,ve,vn=GNSS.unpack_from(data,STATE.size+PRESSURE.size)
+        if fix==2**64-1:
+            fix=lat=lon=alt=ve=vn=east=north=None
+        else:
+            if (fix>sim or not all(map(math.isfinite,(lat,lon,alt,ve,vn)))
+                    or abs(lat)>90 or abs(lon)>180):
+                raise ValueError("Invalid native GNSS timestamp or data")
+            # WGS84 geodetic to east/north tangent to the SDF datum at latitude=longitude=0.
+            phi,lam=math.radians(lat),math.radians(lon)
+            e2=6.6943799901413165e-3
+            n=6378137.0/math.sqrt(1-e2*math.sin(phi)**2)
+            east=(n+alt)*math.cos(phi)*math.sin(lam)
+            north=(n*(1-e2)+alt)*math.sin(phi)
+        navigation=dict(gnss_sim_ns=fix, gnss_lat_deg=lat, gnss_lon_deg=lon, gnss_alt_m=alt,
+                        gnss_east_m=east, gnss_north_m=north, gnss_east_m_s=ve, gnss_north_m_s=vn)
     pwm, v = values[:9], values[9:]
     if (sim != seq * 2_000_000 or not 0 < deadline <= post <= sent or
             flags & ~3 or not all(map(math.isfinite, v))):
         raise ValueError("Invalid timestamp, flags or dynamics in live plant sample")
     w, x, y, z = v[9:13]
     return dict(seq=seq, sim_ns=sim, deadline_ns=deadline, post_ns=post,
+                pressure_sim_ns=pressure_ns, pressure_pa=pressure_pa, **navigation,
                 source_wall_ns=sent, arrival_ns=arrival, received_pwm_seq=received,
                 applied_pwm_seq=applied, pwm_receive_ns=accepted_at, pwm_host_ns=commanded_at,
                 rejected=rejected, superseded=skipped, output_enabled=bool(flags & 1),
@@ -67,9 +102,10 @@ def decode(data, token, arrival):
 
 class LivePlant:
     """One receiver thread and one PWM producer may use this context concurrently."""
-    def __init__(self, folder, gui=True):
+    def __init__(self, folder, gui=True, navigation=False):
         self.folder = Path(folder).resolve()
         self.runtime = Runtime(self.folder, gui)
+        self.navigation = navigation
         self.token = secrets.randbits(63) + 1
         self.sock = None
         self.first = None
@@ -81,7 +117,7 @@ class LivePlant:
         world = self.folder / "live.sdf"
         if world.exists():
             raise FileExistsError(f"Choose a fresh live output directory: {world.parent}")
-        write_world(world, self.token)
+        write_world(world, self.token, self.navigation)
         rt = self.runtime
         publish=["-p", f"127.0.0.1::{PORT}/udp"] if publish_port else []
         rt.start([*publish, "-e", "LP_NUM_THREADS=2"])
@@ -100,7 +136,7 @@ class LivePlant:
         self.sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,1024*1024)
         self.sock.connect(("127.0.0.1",port))
-        hello=COMMAND.pack(b"SLH1",self.token,0,0,0,*ZERO)
+        hello=COMMAND.pack(b"SLH3" if self.navigation else b"SLH2",self.token,0,0,0,*ZERO)
         end=time.perf_counter()+30
         while time.perf_counter()<end:
             if self.runtime.child is not None and self.runtime.child.poll() is not None:
@@ -108,7 +144,8 @@ class LivePlant:
             try:
                 self.sock.send(hello)
                 observed=self.recv(timeout=.15)
-                if (observed["sim_ns"]>=250_000_000 and abs(observed["position"][2]-.1)<.003 and
+                if ((not self.navigation or observed.get("gnss_sim_ns") is not None) and
+                    observed["sim_ns"]>=250_000_000 and abs(observed["position"][2]-.1)<.003 and
                     abs(observed["accel"][2]-9.80665)<.05 and max(map(abs,observed["gyro"]))<.005):
                     self.first=observed
                     return
@@ -168,3 +205,57 @@ class LivePlant:
 
     def __exit__(self, *_):
         self.close()
+
+
+def check_pressure(trace):
+    """Score a live transport trace against matched ENU truth and a standard atmosphere."""
+    import json
+    poses={}
+    observed={}
+    previous=None
+    states=0
+    max_age=0
+    with trace.open() as rows:
+        for row in rows:
+            s=json.loads(row)
+            now=s["sim_ns"]
+            poses[now]=s["position"][2]
+            states+=1
+            stamp,pa=s["pressure_sim_ns"],s["pressure_pa"]
+            if stamp is None and previous is None and pa is None:
+                continue
+            if stamp is None or not 0<=stamp<=now or not math.isfinite(pa) or pa<=0:
+                raise ValueError("Missing or invalid native pressure observation")
+            if previous is not None:
+                if stamp!=previous and stamp!=previous+20_000_000:
+                    raise ValueError("Native pressure sample omitted or timestamp regressed")
+                if stamp==previous and pa!=observed[stamp]:
+                    raise ValueError("Retained pressure changed without a new source sample")
+            previous=stamp
+            max_age=max(max_age,now-stamp)
+            observed[stamp]=pa
+    # The first retained sample can predate the capture. Evaluate at the actual sensor
+    # timestamp, rather than the later state that first carried that measurement.
+    matched=[(poses[t],pa) for t,pa in observed.items() if t in poses]
+    if len(matched)<2 or len(observed)-len(matched)>1:
+        raise ValueError("Insufficient timestamp-matched native pressure and altitude")
+    low,high=min(matched),max(matched)
+    if high[0]-low[0]<.5 or high[1]>=low[1]:
+        raise ValueError("Trace must include a rise of at least 0.5 m and decreasing pressure")
+    def reference(z):
+        return 101325*(1-.0065*z/288.15)**(9.80665/(287.05*.0065))
+    error=max(abs(pa-reference(z)) for z,pa in matched)
+    if error>=2 or max_age>=40_000_000:
+        raise ValueError(f"Pressure error {error} Pa or age {max_age} ns exceeds the check window")
+    return dict(states=states,pressure_observations=len(observed),matched=len(matched),
+                pressure_period_ms=20,lowest_z_m=low[0],pressure_at_lowest_pa=low[1],
+                highest_z_m=high[0],pressure_at_highest_pa=high[1],max_error_pa=error,
+                max_retained_age_ms=max_age/1e6)
+
+
+if __name__=="__main__":
+    import argparse
+    import json
+    parser=argparse.ArgumentParser(description="Score native Gazebo pressure in a live plant transport capture.")
+    parser.add_argument("--check-pressure",required=True,type=Path,metavar="OBSERVATIONS_JSONL")
+    print(json.dumps(check_pressure(parser.parse_args().check_pressure),indent=2))

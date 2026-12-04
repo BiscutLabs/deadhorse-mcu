@@ -81,7 +81,8 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
                    gz::sim::EntityComponentManager &ecm, gz::sim::EventManager &) override {
         if (settings->HasElement("live_port")) {
             live=std::make_unique<LiveLink>(settings->Get<unsigned>("live_port"),
-                                std::stoull(settings->Get<std::string>("session")));
+                                std::stoull(settings->Get<std::string>("session")),
+                                settings->HasElement("navigation") && settings->Get<bool>("navigation"));
             targets=Parked;
             actuators.thrust.fill(0);
         }

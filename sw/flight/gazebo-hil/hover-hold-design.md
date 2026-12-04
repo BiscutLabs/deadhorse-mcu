@@ -1,8 +1,10 @@
 # Stallion hover and altitude hold
 
-Proposed firmware design for the 32 KiB Nexys prototype. The programmed image currently provides attitude stabilization and manual collective. The first increment would hold height when the pilot releases the controls. A second increment would also arrest sideways motion and hold a point over the ground. Both modes operate in the upright, hover configuration.
+The 32 KiB Nexys bench has two firmware profiles. The position-assisted profile uses both triggers for vertical speed, the left stick for heading-relative horizontal velocity and the horizontal right stick for yaw. It arms at idle, starts a climb on RT, and brakes to hold when the pilot releases a control. It uses the native Gazebo GNSS and barometer as external bench sensors. The original altitude-only profile retains manual collective and optional height hold. [Current pilot controls](../../../dv/flight/gazebo/README.md)
 
-## Pilot controls
+The reloadable bench uses the existing receiver on production UART1. Gazebo supplies native barometer measurements; CH8 tags the bench extension, CH9–10 carry pressure in sixteenths of a pascal, and CH11 identifies a new sample. CH6 requests hold and CH7 commands climb or descent. Pressure timestamps and simulated position are recorded on the workstation. The MCU timestamps fresh samples on receipt. The independent checker compares simulated height and the physical actuator outputs. The MS5611 I²C path and MCU-to-display mode confirmation below are future work.
+
+## Original altitude-only profile and design proposals
 
 | Input | Proposed behavior |
 | --- | --- |
@@ -11,7 +13,7 @@ Proposed firmware design for the 32 KiB Nexys prototype. The programmed image cu
 | X in airborne hover | Request height hold. Require fresh, plausible pressure and IMU, a valid attitude estimate, stable upright flight and a centered vertical stick. Latch the current height and the present thrust. Show whether the MCU accepted the mode. |
 | Left stick forward / back in hold | Climb / descend. The stick springs to center when released. Slew vertical speed toward zero, capture the resulting stopping height, then hold it. Horizontal movement of this stick still commands yaw. |
 | Right stick in height hold | Command bank and pitch. Releasing the stick requests level attitude. Wind can still carry the aircraft horizontally. |
-| Right stick in position hover, second increment | Command horizontal velocity in heading-relative axes. On release, brake within the tilt limit and latch a horizontal position. |
+| Left stick in position-assisted hover | Command horizontal velocity in heading-relative axes. On release, brake within the tilt limit and latch a horizontal position. |
 | X to leave hold | Request manual takeover. Indicate the current collective setting and transfer when RT matches it. Track the active thrust command while switching so that a released trigger cannot cut the motors on exit. |
 | B | Request priority disarm in every mode. Measure from button sampling through the physical UART frame to PWM disable. The current bench radio-loss and IMU-loss interlocks retain priority. |
 
@@ -39,4 +41,4 @@ Proposed bench targets below are initial design targets, not measurements. Freez
 | Faults | Reject reversed acceleration sign, corrupt PROM CRC, stale pressure, spikes, IMU loss, RC loss and a stuck mode button. An injected sign inversion must fail the tracking test. Disarm, reconnection and reset must never re-arm from a held button. |
 | Horizontal hold, second increment | Inject wind and measure horizontal drift separately from height. Exercise GNSS loss/jump and heading faults. Set a horizontal accuracy target from the chosen GNSS noise model before qualification. |
 
-Record raw pressure/IMU and RC transactions, firmware estimate and accepted setpoint, MCU mode, physical PWM widths/enables, and independent Gazebo pose. Run the same pilot inputs in SIL and on the Nexys. Keep the existing manual profile and its recorded comparison runs available. No new firmware, FPGA image or flight-performance claim accompanies this design.
+Record raw pressure/IMU and RC transactions, firmware estimate and accepted setpoint, MCU mode, physical PWM widths/enables, and independent Gazebo pose when each observation is available. The native firmware exposes internal state. The current physical fixture exposes receiver traffic, SPI and PWM pins. Its checker uses the height at the observed hold request as an external setpoint reference. Keep the manual profile and recorded comparisons available.

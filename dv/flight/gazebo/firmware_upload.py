@@ -132,9 +132,15 @@ def transaction(link, fixture_id, image, *, force=False, verify_only=False,force
                 force_stop=force_stop)
 
 
-def prepare(port, folder, release_path, flash_path, *, force=False,verify_only=False,force_stop=False):
+def prepare(port, folder, release_path, flash_path, *, force=False,verify_only=False,force_stop=False,
+            required_profile=None):
     release_bytes = release_path.read_bytes()
     source_image = flash_path.read_bytes()
+    source_sha = hashlib.sha256(source_image).hexdigest()
+    if required_profile is not None:
+        metadata = json.loads(flash_path.with_name("expected.json").read_bytes())
+        if metadata.get("profile") != required_profile or metadata.get("sha256") != source_sha:
+            raise ValueError(f"expected {required_profile} build metadata matching the firmware image")
     release,image = inputs(release_path,flash_path,release_bytes=release_bytes,flash_bytes=source_image)
     path = folder/"loader.wire"
     with path.open("xb") as raw:
@@ -153,9 +159,11 @@ def prepare(port, folder, release_path, flash_path, *, force=False,verify_only=F
         replay.finish()
         proof["preamble_bytes"] = replay.decoder.preamble_bytes
     proof.update(qualification_sha256=hashlib.sha256(release_bytes).hexdigest(),
-                 source_flash_sha256=hashlib.sha256(source_image).hexdigest(),
+                 source_flash_sha256=source_sha,
                  source_flash_bytes=len(source_image),backing_flash_bytes=len(image),
                  fixture_profile=release["profile"],wire_replayed=True)
+    if required_profile is not None:
+        proof["firmware_profile"] = required_profile
     (folder/"loader.json").write_text(json.dumps(proof,indent=2)+"\n")
     return proof
 

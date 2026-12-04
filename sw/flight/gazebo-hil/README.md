@@ -131,7 +131,7 @@ python tools/env/run.py run -- python3 -B dv/flight/gazebo/image_metrics.py --bo
 
 ## Real-time manual receiver image
 
-The [proposed hover and altitude-hold design](hover-hold-design.md) describes the next sensor and control increment. This manual receiver image maps pilot trigger input directly to collective thrust.
+The default real-time image maps RT directly to collective. Build the optional altitude image with `build.py --altitude-hold --output <build-directory>`. Its MCU estimates vertical speed and pad-relative height from the SPI IMU and timestamped pressure observations. On an accepted hold request it takes over collective. The [design](hover-hold-design.md) covers the bench sensor path, pilot controls and remaining work.
 
 The separate `gazebo-realtime-crsf500` firmware consumes actual UART1
 8N1 bytes at the 420 kbaud setting through a 256-byte circular DMA ring. A
@@ -209,3 +209,50 @@ boundary and reports zeros immediately when the firmware disables the timer
 banks. Sequence starts at zero. Send `quit` or close stdin to finish.
 This host peer measures controller behavior. Use the RTL and FPGA peers for
 interrupt latency, DMA timing, and physical pad waveforms.
+
+## Bench altitude hold
+
+Build this optional image and its Linux reference with the pinned toolchain. Upload `board-app/slot-a.flash` to the existing reloadable FPGA using the [software uploader](../../README.md).
+
+```sh
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/build.py --altitude-hold --native --output build/flight/F07/altitude-app
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/check_altitude.py --firmware build/flight/F07/altitude-app --output build/flight/F07/altitude-check
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/check_altitude_faults.py --firmware build/flight/F07/altitude-app --output build/flight/F07/altitude-faults
+```
+
+The workstation supplies Gazebo pressure in ordinary CRC-validated packed CRSF frames on the existing UART1 receiver pins. CH8 carries tag `0x5a5`; CH9 and CH10 carry the low and high 11 bits of absolute pressure in sixteenths of a pascal. CH11 is an 11-bit counter that advances on fresh pressure. Repeated counts cannot renew freshness. The firmware timestamps receipt, so source and transport latency must be scored separately. This setup exercises the UART/DMA path; physical MS5611 I²C transfers and conversion timing remain a separate test.
+
+The first four distinct stationary pad readings establish reference pressure. The pilot must explicitly disarm CH5 and idle CH3 while the IMU reports a quiet upright attitude. After an interruption the original pad datum is preserved. Four fresh, stable disarmed readings within 0.25 m of that pad reseed height and speed before another hold. CH6 low (<600) followed by high (>1400) requests hold. A rejected request requires another low-to-high edge. Entry requires centered CH7 (992 ±80), relative height ≥0.35 m, vertical speed within ±1.5 m/s, at least 0.55 normalized collective, and pressure no older than 80 ms. The upright checks include a vertical projection ≥0.92, roughly 0.5–1.5 g of projected specific force, and at most 600 gyro counts (about 37 degrees/s) on both roll and pitch. The sea-level local pressure conversion covers roughly ±20 m about the pad. These are bench design limits.
+
+The vertical observer and controller run on a 10 ms schedule with measured time between fresh IMU updates. The observer projects accelerometer readings into world vertical and corrects height, speed and bounded bias from pressure. CH7 commands up to ±1 m/s climb with a 1 m/s² rate slew. Releasing CH7 brakes the reference to its stopping height. The controller adjusts collective while leaving the nine PWM channels available for their usual motor and servo commands. Lower CH6 to request manual flight, then match RT to the active collective within 0.055 (approximately 2.8% of trigger travel). A midband CH6 retains a pending takeover. The pressure supervisor runs on every 2 ms timer release, including releases lacking a new IMU sample. With pressure older than 80 ms it holds the last collective, while matched manual takeover is still available. At 300 ms without a matched takeover it disarms the bench. Priority disarm and the existing RC/IMU cutoffs remain active.
+
+On the native peer, setting `DH_ALT_TRACE=1` writes sequence, microseconds, mode, target height, estimated height and last computed collective to stderr. The last three values use Q16 units (metres for height). Modes 0–4 are manual, hold, waiting for matched takeover, pressure coast and rejected entry. The nine output widths show whether motors are enabled. The existing physical recorder observes RC, IMU and PWM. Independent plant height and the response to a released RT establish hardware behavior. The independent one-dimensional test includes nominal and ±10% plant mass, pressure counter wrap, a gust, a pressure spike and a wrong-pressure-sign negative control. The fault test covers 30 timing alignments, startup with no pad datum, repeat takeoff, late pressure return, invalid counters and switch hysteresis.
+
+## Position-assisted bench flight
+
+Build and exercise the separate position profile in a fresh directory. The production MCU accepts its packaged image through the same J13 uploader used for altitude hold. No FPGA rebuild is required.
+
+```sh
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/build.py --position-hold --native --output build/flight/F07/position-app
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/check_position.py --firmware build/flight/F07/position-app --output build/flight/F07/position-check
+```
+
+| Operator action | Firmware demand |
+| --- | --- |
+| A with RT and LT released | Arm at idle. A new positive climb demand after neutral starts takeoff when pressure, GNSS and attitude are healthy. |
+| RT / LT | Climb / descend at up to 1 m/s. Release both to brake and hold height. Sustained descent while low, upright and nearly stationary at the original pad returns to idle. |
+| Left stick up / right | Command forward / right velocity relative to the measured heading, up to approximately 1 m/s. The centered stick captures a braking point and holds it. |
+| Right stick right / left | Command clockwise / counterclockwise yaw at up to 0.8 rad/s. Release to hold heading. |
+| B | Disarm. Receiver-loss, IMU-loss and pressure deadlines remain active. Reconnect requires another deliberate arm. |
+
+CH1/2 command right/forward motion, CH3 stays low, CH4 positive means left yaw, CH5 arms, CH6 stays high, and CH7 carries signed vertical speed. The host can test each trigger independently before arming. The MCU receives their signed difference. CH8–11 carry pressure as in the altitude profile. CH12–15 carry east position, north position, east velocity and north velocity. Values are centered on 1024 with 0.04 m and 0.01 m/s steps. CH16 identifies a fresh native Gazebo GNSS measurement at 10 Hz, wrapping from 2047 to 1. Token zero means the fix is unavailable. All bytes enter through production UART1 and its DMA ring. This trial exercises externally supplied navigation measurements. A real M10 U-Blox driver, MS5611 I²C timing and a magnetic heading reference remain separate work.
+
+The position loop uses measured heading to rotate pilot demands into east and north, then rotates bounded horizontal acceleration back into the roll/pitch attitude request. Its velocity estimate comes from GNSS. The position observer extrapolates the most recent fix over the transport interval. At stick release it captures a braking point on each axis. For measured velocity v in m/s, the signed offset in metres is 0.50v + 0.50v × min(|v|, 1.5). The first term allows the attitude and motors to respond. The second estimates travel while the 1 m/s² command slew removes speed. At 1 m/s this projects a 1 m stop. It limits commanded acceleration and tilt slew and freezes its integral correction when motor outputs saturate. Near ±38 m on either axis it tapers outward motion while allowing inward travel. Freshness, counter progression, range and position innovation are checked before accepting a fix. Two consecutive accepted fixes establish tracking. A lost fix slews the attitude request toward level while healthy pressure retains altitude. A recovered fix establishes a new local anchor. Pressure loss still coasts past 80 ms and cuts at 300 ms.
+
+The simulator starts with the fuselage pointing east. The firmware propagates this **assumed initial heading** from the gyro. It continues updating attitude with fresh IMUs while disarmed and retains the quaternion when clearing PID history at rearm. The model uses ideal bias-corrected gyros and slow gravity correction during powered horizontal acceleration. Absolute yaw after a power cycle or unobserved rotation requires an external heading reference. The native `DH_POSITION_TRACE=1` diagnostic writes sequence, microseconds, flight/position-active flags, east/north anchor, east/north commanded speed, then body roll/pitch half-angle requests. Its six physical quantities are signed Q16. The native test independently turns the simulated gyro through 90° while disarmed and checks that forward commands on the second flight point north.
+
+`check_position.py` also drives full outward and inward stick from ±36 m in a longitudinal rigid-body and motor model. A run starting at the origin checks that a full command can cross the distance where the boundary cases braked. For the recorded Xbox full-right incident, the following native replay verifies the wire-file digest, decodes the measured SPI and receiver traffic, and checks the 6 ms IMU-loss cutoff. A paired replay delivers the next 45 genuine transmitted IMU readings at 2 ms intervals under the same recorded stick input. It checks continued motor enable over that 90 ms window. Use the closed-loop Gazebo replay to evaluate the ensuing flight path.
+
+```sh
+python tools/env/run.py run -- python3 -B sw/flight/gazebo-hil/check_assisted_capture.py --capture build/flight/F07/xbox-assisted01 --firmware build/flight/F07/position-app --output build/flight/F07/position-incident-check
+```

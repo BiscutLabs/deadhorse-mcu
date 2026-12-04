@@ -16,8 +16,14 @@ from capture_writer import CaptureWriter
 from receiver import Pilot, scripted_pilot
 from runtime import BUILD, GZ, ROOT
 from run import program
+from sensor_playout import SensorPlayout, source_delays
 
 PREFILL = 10  # 20 ms flight operating point. The separate 14-slot stress profile uses 28 ms.
+ASSISTED_SOURCES = ("assisted-script", "xbox-assisted", "assisted-incident", "assisted-reversals")
+FLIGHT_PROFILES = {
+    "altitude-script": "gazebo-realtime-altitude500", "xbox-altitude": "gazebo-realtime-altitude500",
+    **dict.fromkeys(ASSISTED_SOURCES, "gazebo-realtime-position500"),
+}
 
 
 class FifoPacing:
@@ -64,7 +70,7 @@ def wait_status(link, sequence, events):
 
 
 def flight_session(plant, link, duration, pilot_source, events, take_view=None, pilot_period=.02,
-                   fifo_target=PREFILL):
+                   fifo_target=PREFILL, playout=None):
     import stream_wire as wire
 
     session = link.session
@@ -85,6 +91,7 @@ def flight_session(plant, link, duration, pilot_source, events, take_view=None, 
         state = plant.recv(timeout=.25)
         if state is None:
             raise TimeoutError("Gazebo sensor stream stalled")
+        playout_record = playout.release(state) if playout else {}
         now = time.perf_counter_ns()
         seconds = (now - start) / 1e9 if start else 0
         if start and seconds >= duration and stop_seq is None:
@@ -137,7 +144,7 @@ def flight_session(plant, link, duration, pilot_source, events, take_view=None, 
         sent = link.send(wire.imu(session, imu_seq, state["seq"] & 0xffffffff,
                                   state["applied_pwm_seq"] & 0xffffffff, axes))
         write_event(events, dict(kind="plant", input_seq=imu_seq, host_ns=sent,
-                                 flight_s=seconds, axes=axes, state=state))
+                                 flight_s=seconds, axes=axes, state=state, **playout_record))
         if take_view and state["output_enabled"] and state["position"][2] > .20:
             take_view()
             take_view = None
@@ -145,8 +152,13 @@ def flight_session(plant, link, duration, pilot_source, events, take_view=None, 
             break
         if stop_started is not None and now - stop_started > 150_000_000:
             raise TimeoutError("no confirmed firmware output disable after final receiver command")
-        if stop_seq is None and now >= next_radio:
-            label, pilot = pilot_source(seconds)
+        incident = hasattr(pilot_source, "next_due_s")
+        radio_due = (start and seconds >= pilot_source.next_due_s) if incident else now >= next_radio
+        if stop_seq is None and radio_due:
+            if hasattr(pilot_source, "sample_pilot"):
+                label, pilot = pilot_source.sample_pilot(seconds, state)
+            else:
+                label, pilot = pilot_source(seconds)
             if hasattr(pilot_source, "last_reading"):
                 write_event(events, dict(kind="gamepad", host_ns=now, poll_end_ns=time.perf_counter_ns(), flight_s=seconds,
                                          reading=pilot_source.last_reading,
@@ -159,7 +171,8 @@ def flight_session(plant, link, duration, pilot_source, events, take_view=None, 
                 packet = pilot.frame()
                 stamp = link.send(wire.pilot(session, rc_seq, packet))
                 write_event(events, dict(kind="pilot", seq=rc_seq, host_ns=stamp,
-                                         phase=phase, channels=pilot.channels(), frame=packet.hex()))
+                                         phase=phase, channels=pilot.channels(), frame=packet.hex(),
+                                         **getattr(pilot_source, "diagnostics", {})))
             period_ns = int(pilot_period * 1e9)
             if not next_radio:
                 next_radio = now
@@ -193,6 +206,14 @@ def emergency_disarm(link, events):
     return False
 
 
+def record_capture_hashes(folder, report):
+    for name in ("events.jsonl", "uart.wire"):
+        key = name + "_sha256"
+        if key not in report and (folder / name).is_file():
+            with (folder / name).open("rb") as data:
+                report[key] = hashlib.file_digest(data, "sha256").hexdigest()
+
+
 def capture(args, pilot_source=scripted_pilot):
     from live_plant import LivePlant
     from stream_link import StreamLink
@@ -209,6 +230,18 @@ def capture(args, pilot_source=scripted_pilot):
     report["source_sha256"] = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                                for p in sources}
     try:
+        playout = SensorPlayout() if args.source in ASSISTED_SOURCES else None
+        if playout:
+            report["sensor_playout_ns"] = playout.reserve_ns
+        if args.source == "assisted-incident":
+            original = args.incident_capture.resolve()
+            report["incident_capture"] = original.relative_to(ROOT).as_posix()
+            origin_receipt = json.loads((original / "result.json").read_bytes())
+            report["incident_events_sha256"] = origin_receipt["events.jsonl_sha256"]
+            report["incident_wire_sha256"] = origin_receipt["uart.wire_sha256"]
+            if args.replay_sensor_delays:
+                playout = SensorPlayout(source_delays(original))
+                report["incident_sensor_delay_samples"] = len(playout.delays)
         bench_release = getattr(args,"bench_release",None)
         if bench_release:
             from firmware_upload import inputs, prepare
@@ -216,13 +249,14 @@ def capture(args, pilot_source=scripted_pilot):
             if args.bitstream:
                 report.update(program(args.bitstream,folder,realtime=True,reloadable_release=bench_release))
             report["loader"] = prepare(args.port,folder,bench_release,args.firmware,
-                                       force_stop=getattr(args,"force_stop",False))
+                                       force_stop=getattr(args,"force_stop",False),
+                                       required_profile=FLIGHT_PROFILES.get(args.source))
         else:
             report.update(program(args.bitstream, folder, realtime=True))
         with ExitStack() as stack:
             events = stack.enter_context(CaptureWriter(folder / "events.jsonl"))
             serial_log = stack.enter_context(CaptureWriter(folder / "uart.wire", binary=True))
-            plant = stack.enter_context(LivePlant(folder, gui=not args.headless))
+            plant = stack.enter_context(LivePlant(folder, gui=not args.headless, navigation=args.source in ASSISTED_SOURCES))
             if bench_release:
                 # A separate epoch prevents loader acknowledgments being accepted as flight traffic.
                 flight_id = report["loader"]["session"] % 65535 + 1
@@ -247,7 +281,7 @@ def capture(args, pilot_source=scripted_pilot):
                 views.append(camera.submit(plant.runtime.snapshot, "airborne"))
             try:
                 report["flight"] = flight_session(plant, link, args.duration, pilot_source, events,
-                                                  take_view if camera else None,fifo_target=args.fifo_target)
+                                                  take_view if camera else None,fifo_target=args.fifo_target,playout=playout)
             finally:
                 report["shutdown_rc_observed"] = "flight" in report
                 if not report["shutdown_rc_observed"]:
@@ -269,16 +303,21 @@ def capture(args, pilot_source=scripted_pilot):
                                   "view/" + plant.runtime.snapshot())
             events.flush()
             plant.runtime.execute("python3", GZ + "/plot_live.py", plant.runtime.output)
-        from realtime_audit import audit
+        if args.source in ("assisted-incident", "assisted-reversals"):
+            from incident_audit import audit
+        elif args.source == "assisted-script":
+            from assisted_audit import audit
+        elif args.source == "altitude-script":
+            from altitude_audit import audit
+        else:
+            from realtime_audit import audit
+        record_capture_hashes(folder, report)
         report["audit"] = audit(folder, report)
         report["status"] = "passed" if all(report["audit"]["checks"].values()) else "failed"
     except (Exception, KeyboardInterrupt) as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
     finally:
-        for name in ("events.jsonl", "uart.wire"):
-            if (folder / name).is_file():
-                with (folder / name).open("rb") as data:
-                    report[name + "_sha256"] = hashlib.file_digest(data, "sha256").hexdigest()
+        record_capture_hashes(folder, report)
         (folder / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({k: report[k] for k in ("status", "error", "flight", "audit") if k in report}, indent=2))
     return int(report["status"] != "passed")
@@ -292,25 +331,62 @@ def main():
     parser.add_argument("--force-stop",action="store_true",help="explicitly take over a running reloadable fixture")
     parser.add_argument("--port", default="COM3")
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--duration", type=float, help="seconds, default 10 for regression or 300 for manual flight")
-    parser.add_argument("--pilot", choices=("script", "xbox", "xbox-replay"), default="script")
+    parser.add_argument("--duration", type=float, help="seconds; assisted Xbox defaults to 900")
+    parser.add_argument("--pilot", choices=("script", "xbox", "xbox-replay", *FLIGHT_PROFILES), default="script")
     parser.add_argument("--slot", type=int, default=0, help="Windows game controller index")
     parser.add_argument("--headless", action="store_true")
-    parser.add_argument("--fifo-target",type=int,choices=(10,14),default=PREFILL,
-                        help="10 samples for flight handling, 14 for transport stress")
+    parser.add_argument("--incident-capture",type=Path,help="original physical Xbox session for assisted-incident replay")
+    parser.add_argument("--replay-sensor-delays",action="store_true",help="withhold fresh incident replay samples according to the recorded sensor availability")
+    parser.add_argument("--fifo-target",type=int,choices=(10,14),
+                        help="board FIFO samples; default 14 for position-assisted flight, 10 otherwise")
     args = parser.parse_args()
     if bool(args.bench_release)!=bool(args.firmware) or not (args.bench_release or args.bitstream):
         parser.error("use --bitstream for the fixed fixture or both --bench-release and --firmware for the loader")
     if args.force_stop and not args.bench_release:
         parser.error("--force-stop applies to a reloadable fixture")
     args.source = "scripted-crsf" if args.pilot == "script" else args.pilot
+    if args.fifo_target is None:
+        args.fifo_target = 14 if args.source in ASSISTED_SOURCES else PREFILL
+    if args.source in ("assisted-incident", "assisted-reversals") and args.fifo_target != 14:
+        parser.error("the assisted replay checks require a 14-sample FIFO target")
+    if (args.source == "assisted-incident") != bool(args.incident_capture):
+        parser.error("assisted-incident requires --incident-capture")
+    if args.replay_sensor_delays and args.source != "assisted-incident":
+        parser.error("--replay-sensor-delays requires assisted-incident")
+    if args.source == "assisted-incident":
+        from assisted_incident import IncidentRadio
+        source = IncidentRadio.from_capture(args.incident_capture)
+        if args.duration is None:
+            args.duration = source.duration_s
+        if args.duration < source.duration_s:
+            parser.error("duration must cover the complete incident")
+    if args.pilot in FLIGHT_PROFILES and (not args.bench_release or args.bitstream):
+        parser.error("hold sessions require a running reloadable fixture, --bench-release and --firmware")
     if args.duration is None:
-        args.duration = 300 if args.pilot == "xbox" else 10
+        args.duration = {"xbox": 300, "xbox-altitude": 300, "altitude-script": 85,
+                         "xbox-assisted": 900, "assisted-script": 85, "assisted-reversals": 55}.get(args.pilot, 10)
     if not 10 <= args.duration <= 3600:
         parser.error("use 10 to 3600 seconds to cover the receiver-loss scenario")
-    if args.pilot == "xbox":
+    if args.pilot == "altitude-script":
+        from altitude_pilot import AltitudeRadio
+        return capture(args, AltitudeRadio())
+    if args.pilot == "assisted-script":
+        from assisted_pilot import AssistedRadio
+        return capture(args, AssistedRadio())
+    if args.pilot == "assisted-reversals":
+        from assisted_pilot import AssistedRadio, REVERSALS
+        return capture(args, AssistedRadio(scenario=REVERSALS))
+    if args.pilot == "assisted-incident":
+        return capture(args, source)
+    if args.pilot in ("xbox", "xbox-altitude", "xbox-assisted"):
         from xbox_pilot import BackgroundXbox
-        with BackgroundXbox(slot=args.slot) as source:
+        with BackgroundXbox(slot=args.slot, assisted=args.pilot == "xbox-assisted") as source:
+            if args.pilot == "xbox-assisted":
+                from assisted_pilot import AssistedRadio
+                return capture(args, AssistedRadio(source))
+            if args.pilot == "xbox-altitude":
+                from altitude_pilot import AltitudeRadio
+                return capture(args, AltitudeRadio(source))
             return capture(args, source)
     if args.pilot == "xbox-replay":
         from xbox_pilot import XboxReplay

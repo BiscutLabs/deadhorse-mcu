@@ -53,6 +53,49 @@ def latency_ms(samples):
     return dict(median=statistics.median(values), p99=values[math.ceil(.99*len(values))-1], maximum=values[-1])
 
 
+def controller_pressure(state, previous, row):
+    """Reconstruct CH8–11 from the native state at this radio poll and prior on-wire token."""
+    stamp, word, seq = previous
+    observed = state["pressure_sim_ns"]
+    if observed is not None:
+        age = state["sim_ns"] - observed
+        require(age >= 0, "controller pressure is from the future")
+        if observed == stamp:
+            require(round(16 * state["pressure_pa"]) == word, "native pressure changed at the same timestamp")
+        if age < 40_000_000 and observed != stamp:
+            require(stamp is None or observed > stamp, "controller pressure clock went backwards")
+            stamp, word, seq = observed, round(16 * state["pressure_pa"]), (seq+1) % 2048
+    require((row["pressure_sim_ns"], row["pressure_raw"]) == (stamp, word),
+            "controller pressure differs from the most recent eligible native sample")
+    return (stamp, word, seq), [992 if stamp is None else 0x5a5, word%2048, word//2048, seq]
+
+
+GNSS_EMPTY = (1024, 1024, 1024, 1024, 0)
+GNSS_FIELDS = ("gnss_east_m","gnss_north_m","gnss_east_m_s","gnss_north_m_s")
+
+
+def receiver_gnss(state, previous, row):
+    """Reconstruct each fix, including retained, invalid and sequence-wrap cases."""
+    stamp, word, seq = previous
+    observed = state["gnss_sim_ns"]
+    if observed is not None:
+        age = state["sim_ns"]-observed
+        require(age >= 0 and (stamp is None or observed >= stamp), "GNSS timestamp is future or regressed")
+        if age < 150_000_000:
+            values = [state[key] for key in GNSS_FIELDS]
+            codes = [1024+round(v/lsb) if math.isfinite(v) else -1
+                     for v,lsb in zip(values,(.04,.04,.01,.01))]
+            valid = all(0 < c < 2047 for c in codes)
+            if observed != stamp and valid:
+                seq = seq % 2047 + 1
+            expected = tuple([*codes,seq]) if valid else GNSS_EMPTY
+            require(observed != stamp or expected == word, "GNSS fields changed at retained epoch")
+            stamp,word = observed,expected
+    require((row["gnss_sim_ns"],row["gnss_word"]) == (stamp,list(word)),
+            "pilot GNSS differs from the native fix or sequence")
+    return (stamp,word,seq),list(word)
+
+
 def check_loader_evidence(folder, meta):
     proof_path,raw_path = folder/"loader.json",folder/"loader.wire"
     if "loader" not in meta:
@@ -106,8 +149,11 @@ def audit(folder, meta):
     go_ack = False
     last_rc_before_loss = cutoff_board_us = None
     source = meta["source"]
-    require(source in ("xbox","xbox-replay","scripted-crsf"), "unrecognized pilot source")
-    xbox = XboxReports(source) if source in ("xbox","xbox-replay") else None
+    pressure_state, prior_pressure = None, (None, 0, 0)
+    assisted = source in ("assisted-script","xbox-assisted","assisted-incident","assisted-reversals")
+    prior_gnss = (None, GNSS_EMPTY, 0)
+    require(assisted or source in ("xbox","xbox-replay","scripted-crsf","altitude-script","xbox-altitude"), "unrecognized pilot source")
+    xbox = XboxReports("xbox" if source == "xbox-altitude" else source) if source in ("xbox","xbox-replay","xbox-altitude","xbox-assisted") else None
     outputs = XboxOutputs(meta["initial"]["time_us"]) if xbox else None
     active_stick_seen = False
     recent_ages = deque(maxlen=500)
@@ -121,6 +167,14 @@ def audit(folder, meta):
     clock_profile=meta.get("wall_pacing")
     require(clock_profile in (None,"fifo10-v1","fifo14-v1"),"unknown simulator pacing profile")
     fifo_target=10 if clock_profile=="fifo10-v1" else 14
+    reserve=meta.get("sensor_playout_ns")
+    if source in ("assisted-incident","assisted-reversals"):
+        require(reserve==32_000_000 and clock_profile=="fifo14-v1","missing qualified sensor playout profile")
+    if reserve is not None:
+        require(reserve==32_000_000,"unrecognized sensor playout reserve")
+    playout_origin=None
+    playout_late_ns=0
+    min_arrival_headroom=None
     with (folder / "events.jsonl").open() as rows:
         for line in rows:
             row = json.loads(line)
@@ -142,16 +196,38 @@ def audit(folder, meta):
                     require(packet["kind"] == wire.PILOT and seq == row["seq"] and
                             frame.hex() == row["frame"] and rc_channels(frame) == row["channels"],
                             "pilot demand differs from the transmitted channels")
+                    extension = gnss = None
+                    if (source == "xbox-altitude" or assisted) and row["phase"] != "shutdown":
+                        prior_pressure, extension = controller_pressure(pressure_state, prior_pressure, row)
+                        if assisted:
+                            prior_gnss,gnss = receiver_gnss(pressure_state,prior_gnss,row)
+                            require(row["channels"][7:] == extension+gnss, "assisted sensor fields differ on UART")
                     if xbox:
-                        xbox.sent(seq,row["channels"],row["phase"],stamp)
+                        xbox.sent(seq,row["channels"],row["phase"],stamp,pressure=extension,gnss=gnss)
                     if xbox and row["phase"] != "shutdown":
                         counts["controller_frames"] += 1
                         c = row["channels"]
                         active_stick_seen |= c[4] > 1400 and (
-                            c[2] > 400 or any(abs(c[i] - 992) > 50 for i in (0, 1, 3)))
+                            c[2] > 400 or any(abs(c[i] - 992) > 50 for i in (0, 1, 3))
+                            or assisted and abs(c[6]-992) > 50)
                     radio_by_seq[seq] = (frame, row["phase"], stamp)
                     continue
                 s = row["state"]
+                if reserve is not None:
+                    if playout_origin is None:
+                        playout_origin=s["deadline_ns"],s["arrival_ns"]
+                    native,host=playout_origin
+                    due=host+reserve+s["deadline_ns"]-native
+                    require((row["playout_origin_deadline_ns"],row["playout_origin_host_ns"],row["playout_due_ns"])
+                            ==(native,host,due) and stamp>=max(due,s["arrival_ns"]),
+                            "physical sensor offer predates its source or immutable playout schedule")
+                    playout_late_ns=max(playout_late_ns,stamp-due)
+                    headroom=due-s["arrival_ns"]
+                    min_arrival_headroom=headroom if min_arrival_headroom is None else min(headroom,min_arrival_headroom)
+                else:
+                    require("playout_due_ns" not in row,"sensor reserve missing from capture metadata")
+                if source == "xbox-altitude" or assisted:
+                    pressure_state = s
                 tick, causal, *axes = struct.unpack("<II6h", packet["payload"])
                 raw = [round(x * 2048/9.80665) for x in s["accel"]]
                 raw += [round(x * (180/math.pi) * 16.4) for x in s["gyro"]]
@@ -333,7 +409,12 @@ def audit(folder, meta):
         checks["receiver_to_output_enable"] = True  # finish() checked every captured OE mask
     else:
         xbox_output = None
+    if reserve is not None:
+        checks["causal_sensor_playout"]=playout_origin is not None
     return dict(checks=checks, counts=dict(counts), realtime_factor=factor, peak_rise_m=max_alt,
+                sensor_playout_reserve_ns=reserve,
+                maximum_playout_lateness_ms=playout_late_ns/1e6 if reserve is not None else None,
+                minimum_sensor_headroom_at_due_ms=min_arrival_headroom/1e6 if min_arrival_headroom is not None else None,
                 wall_pacing_samples_by_ppm=dict(phase_counts),
                 max_spi_cs_us=max_span, relative_arrival_lag_max_ms=max_age/1e6,
                 fixture_run_us=elapsed,fixture_observed_tick_hz=observed_rate,

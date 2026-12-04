@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -14,7 +15,9 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <gz/msgs/fluid_pressure.pb.h>
 #include <gz/msgs/imu.pb.h>
+#include <gz/msgs/navsat.pb.h>
 #include <gz/transport/Node.hh>
 #include "stallion_forces.hh"
 
@@ -41,8 +44,22 @@ struct LiveState {
     float accel[3]{}, gyro[3]{}, position[3]{}, quaternion[4]{},
           linear[3]{}, angular[3]{}, joints[6]{}, wing{}, airspeed{};
 };
+struct PressureState {
+    LiveState state;
+    uint64_t pressureSimNs=UINT64_MAX;
+    double pressurePa=0;
+};
+struct NavFix {
+    uint64_t stamp=UINT64_MAX;
+    double latitude{}, longitude{}, altitude{}, eastVelocity{}, northVelocity{};
+};
+struct NavigationState {
+    PressureState state;
+    NavFix fix;
+};
 #pragma pack(pop)
-static_assert(sizeof(LiveCommand)==54 && sizeof(LiveState)==222);
+static_assert(sizeof(LiveCommand)==54 && sizeof(LiveState)==222 && sizeof(PressureState)==238);
+static_assert(sizeof(NavigationState)==286);
 
 class LiveLink {
     int fd = -1;
@@ -51,13 +68,16 @@ class LiveLink {
     int fasterPpm = 0;
     sockaddr_in peer{};
     LiveCommand latest{};
-    bool hasPeer = false, stale = true, enabled = false;
+    bool hasPeer = false, withPressure = false, stale = true, enabled = false;
+    bool navigationAvailable, withNavigation = false;
     uint64_t receivedNs = 0, frameFloor = 0, resetNs = 0;
     uint32_t rejected = 0, superseded = 0;
     using Axes = std::array<float,6>;
     std::mutex mutex;
     std::map<uint64_t,Axes> samples;
     std::map<uint64_t,LiveState> states;
+    std::map<uint64_t,double> pressures;
+    std::map<uint64_t,NavFix> fixes;
     // Destroy the subscriber before its callbacks' shared state and socket.
     gz::transport::Node imuNode;
 
@@ -65,8 +85,43 @@ class LiveLink {
         std::copy_n(axes.begin(),3,state.accel);
         std::copy_n(axes.begin()+3,3,state.gyro);
         state.sendNs = rawNs();
-        sendto(fd,&state,sizeof(state),MSG_DONTWAIT,
-               reinterpret_cast<const sockaddr*>(&peer),sizeof(peer));
+        const auto *destination=reinterpret_cast<const sockaddr*>(&peer);
+        if (!withPressure) {
+            sendto(fd,&state,sizeof(state),MSG_DONTWAIT,destination,sizeof(peer));
+            return;
+        }
+        state.tag[3]='2';
+        PressureState packet{state};
+        auto p=pressures.upper_bound(state.simNs);
+        if (p!=pressures.begin()) {
+            --p;
+            packet.pressureSimNs=p->first;
+            packet.pressurePa=p->second;
+        }
+        if (withNavigation) {
+            packet.state.tag[3]='3';
+            NavigationState navigation{packet, {}};
+            auto fix=fixes.upper_bound(state.simNs);
+            if (fix!=fixes.begin()) navigation.fix=std::prev(fix)->second;
+            sendto(fd,&navigation,sizeof(navigation),MSG_DONTWAIT,destination,sizeof(peer));
+            return;
+        }
+        sendto(fd,&packet,sizeof(packet),MSG_DONTWAIT,destination,sizeof(peer));
+    }
+    void gnss(const gz::msgs::NavSat &msg) {
+        const auto &stamp=msg.header().stamp();
+        const uint64_t ns=uint64_t(stamp.sec())*1000000000+stamp.nsec();
+        std::lock_guard guard(mutex);
+        fixes[ns]={ns,msg.latitude_deg(),msg.longitude_deg(),msg.altitude(),
+                   msg.velocity_east(),msg.velocity_north()};
+        if (fixes.size()>32) fixes.erase(fixes.begin());
+    }
+    void pressure(const gz::msgs::FluidPressure &msg) {
+        const auto &stamp=msg.header().stamp();
+        const uint64_t ns=uint64_t(stamp.sec())*1000000000+stamp.nsec();
+        std::lock_guard guard(mutex);
+        pressures[ns]=msg.pressure();
+        if (pressures.size()>32) pressures.erase(pressures.begin());
     }
     void imu(const gz::msgs::IMU &msg) {
         const auto &stamp = msg.header().stamp();
@@ -93,8 +148,10 @@ class LiveLink {
                                reinterpret_cast<sockaddr*>(&from),&len);
             if (n<0) break;
             if (n!=sizeof(next) || next.session!=token) {++rejected; continue;}
-            if (std::memcmp(next.tag,"SLH1",4)==0) {
-                if (!hasPeer) { peer=from; hasPeer=true; }
+            const bool pressureHello=std::memcmp(next.tag,"SLH2",4)==0;
+            const bool navHello=navigationAvailable && std::memcmp(next.tag,"SLH3",4)==0;
+            if (navHello || pressureHello || std::memcmp(next.tag,"SLH1",4)==0) {
+                if (!hasPeer) { peer=from; withNavigation=navHello; withPressure=navHello||pressureHello; hasPeer=true; }
                 else if (from.sin_port!=peer.sin_port || from.sin_addr.s_addr!=peer.sin_addr.s_addr) ++rejected;
                 continue;
             }
@@ -122,7 +179,7 @@ class LiveLink {
         }
     }
   public:
-    LiveLink(uint16_t port,uint64_t session) : token(session) {
+    LiveLink(uint16_t port,uint64_t session,bool navigation) : token(session), navigationAvailable(navigation) {
         sockaddr_in address{};
         address.sin_family=AF_INET;
         address.sin_port=htons(port);
@@ -132,12 +189,17 @@ class LiveLink {
             if(fd>=0) close(fd);
             throw std::runtime_error("Cannot bind the live bench UDP endpoint");
         }
-        if (!imuNode.Subscribe("/stallion/imu",&LiveLink::imu,this)) {
+        if (!imuNode.Subscribe("/stallion/imu",&LiveLink::imu,this) ||
+            !imuNode.Subscribe("/stallion/pressure",&LiveLink::pressure,this) ||
+            (navigation && !imuNode.Subscribe("/stallion/gnss",&LiveLink::gnss,this))) {
             close(fd);
-            throw std::runtime_error("Cannot subscribe to native Gazebo IMU");
+            throw std::runtime_error("Cannot subscribe to native Gazebo bench sensors");
         }
     }
-    ~LiveLink() { imuNode.Unsubscribe("/stallion/imu"); close(fd); }
+    ~LiveLink() {
+        if (navigationAvailable) imuNode.Unsubscribe("/stallion/gnss");
+        imuNode.Unsubscribe("/stallion/pressure"); imuNode.Unsubscribe("/stallion/imu"); close(fd);
+    }
     void reset() {
         std::lock_guard guard(mutex);
         deadline=receivedNs=paceAt=0;
@@ -145,7 +207,7 @@ class LiveLink {
         resetNs=rawNs();
         latest={};
         stale=true; enabled=false;
-        samples.clear(); states.clear();
+        samples.clear(); states.clear(); pressures.clear(); fixes.clear();
     }
     Pulses tick(uint64_t /*simNs*/,uint64_t dtNs) {
         uint64_t now=rawNs();

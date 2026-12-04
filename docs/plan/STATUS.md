@@ -337,6 +337,9 @@ production verification debt. T31 is withdrawn rather than deferred work.
 
 ## Log
 
+- 2026-12-04: F07 traced the pilot's loss of control to a 10.990 ms gap between MCU SPI reads while the receiver remained armed. With a workstation sensor buffer and revised firmware braking, the Nexys passed the recorded pilot replay and all full-stick reversal checks. The worst settled horizontal speed after release measured 0.043 m/s. Fault injection retained the 6 ms IMU cutoff. [Board recordings and firmware measurements](tasks/reports/F07.md)
+- 2026-12-04: F07 passed 36 checks on the existing FPGA with the revised pilot controls. The triggers command vertical speed, the left stick commands heading-relative horizontal motion and the horizontal right stick commands yaw. Measured settled horizontal drift was at most 2.43 cm across the tested braking intervals. [Physical capture](tasks/reports/F07.md)
+- 2026-12-04: F07 verified pilot-selected altitude hold on the running reloadable Nexys fixture. Maximum height error measured 8.4 mm over 30 s with RT released. All nine outputs disabled 303.706 ms after pressure stopped refreshing. [Board capture and fault tests](tasks/reports/F07.md)
 - 2026-12-04: F07 deployed an FPGA configuration with empty application flash and booted four independently packaged standalone programs over J13. Both the short and fully initialized 30 KiB pairs produced their distinct nine-pin timer signatures across A/B/A replacements. One JTAG configuration served all six boots. [Physical results](tasks/reports/F07.md)
 - 2026-12-03: F07 is separating the delivered FPGA configuration from replaceable application bytes. The user requires independently built firmware to load without rerouting hardware. The physical check uses two standalone timer programs and observes their output at the MCU boundary.
 

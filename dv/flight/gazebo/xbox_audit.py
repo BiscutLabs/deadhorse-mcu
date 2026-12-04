@@ -20,6 +20,11 @@ def axis(raw):
     value = (2*raw - 65535)/65535
     return math.copysign(max(0., abs(value) - .1)/.9, value)
 
+
+def signed_xinput(n):
+    value = n / (32768 if n < 0 else 32767)
+    return math.copysign(max(0.,abs(value)-.1)/.9,value)
+
 def valid_raw(raw, profile=WINMM):
     if profile == XINPUT:
         bounds = ((0,0xffffffff),(0,65535),(0,255),(0,255),*((-32768,32767),)*4)
@@ -34,11 +39,8 @@ def disarm(raw, profile):
 
 def demands(raw, profile):
     if profile == XINPUT:
-        def signed(n):
-            v = n/(32768 if n<0 else 32767)
-            return math.copysign(max(0.,abs(v)-.1)/.9,v)
         _, buttons, _, trigger, lx, _, rx, ry=raw
-        return [signed(rx),signed(ry),2*trigger/255-1,-signed(lx)],bool(buttons&0x1000),trigger<=10
+        return [signed_xinput(rx),signed_xinput(ry),2*trigger/255-1,-signed_xinput(lx)],bool(buttons&0x1000),trigger<=10
     lx, _, _, trigger, ry, rx, buttons, _=raw
     return [axis(rx),-axis(ry),2*trigger/65535-1,-axis(lx)],bool(buttons&1),100*trigger<=4*65535
 
@@ -46,8 +48,9 @@ def demands(raw, profile):
 class XboxReports:
     """Decode original report bytes/fields, independently of the live mapper."""
     def __init__(self, source):
-        check(source in ("xbox", "xbox-replay"), "unknown Xbox source")
-        self.live = source == "xbox"
+        check(source in ("xbox", "xbox-assisted", "xbox-replay"), "unknown Xbox source")
+        self.live = source != "xbox-replay"
+        self.assisted = source == "xbox-assisted"
         self.slot = None
         self.previous_a = None
         self.previous_low = False
@@ -58,6 +61,8 @@ class XboxReports:
         self.shutdown = False
         self.sample = None
         self.cut = None
+        self.previous_x = None
+        self.hold_requested = False
 
     def identity(self, raw, ident, profile):
         if raw is None: return
@@ -158,9 +163,10 @@ class XboxReports:
             check(ident is None and "poll_seq" not in reading and "interlock_cut" not in reading,
                   "virtual controller has physical acquisition evidence")
             expired=False
-        valid = valid_raw(raw,profile) and not expired
+        valid = valid_raw(raw,profile) and not expired and (not self.assisted or profile == XINPUT)
         check(valid is reading["valid"], "raw controller validity mismatch")
         if not valid:
+            self.previous_x, self.hold_requested = None, False
             self.armed = self.previous_low = False
             self.previous_a = None
             check(row["next_radio_seq"] is None and reading["channels"] is None,
@@ -169,18 +175,37 @@ class XboxReports:
             return
         # Low throttle + a newly pressed A after a preceding low, disarmed
         # report. B wins even if both buttons change in the same report.
-        sticks,a,low=demands(raw,profile)
+        if self.assisted:
+            _,buttons,lt,rt,lx,ly,rx,_=raw
+            # XInput reports separate triggers; WinMM cannot be used to qualify this arming gesture.
+            a = bool(buttons & 0x1000)
+            low = lt <= 10 and rt <= 10
+            sticks = [signed_xinput(lx), signed_xinput(ly), -1, -signed_xinput(rx)]
+            vertical = ((rt if rt > 10 else 0) - (lt if lt > 10 else 0)) / 255
+        else:
+            sticks,a,low=demands(raw,profile)
         if disarm(raw,profile): self.armed = False
         elif a and self.previous_a is False and low and self.previous_low: self.armed = True
         self.previous_a, self.previous_low = a, low and not self.armed
         channels = list(map(channel,sticks))+[1811 if self.armed else 172]+[992]*11
+        if self.assisted:
+            channels[5:7] = [1811,channel(vertical)]
+        else:
+            x = bool(raw[1] & 0x4000) if profile == XINPUT else bool(raw[6] & 4)
+            if not self.armed:
+                self.previous_x, self.hold_requested = None, False
+            if self.armed and x and self.previous_x is False:
+                self.hold_requested = not self.hold_requested
+            self.previous_x = x
+            vertical = signed_xinput(raw[5]) if profile == XINPUT else -axis(raw[1])
+            self.altitude_controls = [1811 if self.hold_requested else 172, channel(vertical)]
         check(channels == reading["channels"] and row["next_radio_seq"] == self.frames+1,
               "raw controller axes/buttons differ from derived channels or radio sequence")
         if self.live:
             check(reading["phase"]==("armed" if self.armed else "disarmed"), "physical arm phase mismatch")
         self.pending = (channels, reading["phase"], end)
 
-    def sent(self, seq, channels, phase, stamp):
+    def sent(self, seq, channels, phase, stamp, pressure=None, gnss=None):
         check(not self.shutdown, "receiver frame after shutdown")
         if phase == "shutdown":
             check(self.pending is None and seq==self.frames+1 and channels == [992,992,172,992,172]+[992]*11,
@@ -189,6 +214,11 @@ class XboxReports:
             return
         check(self.pending is not None and self.frames+1==seq, "receiver frame without a valid controller report")
         expected, label, acquired = self.pending
+        if self.assisted:
+            check(pressure is not None and gnss is not None, "missing assisted sensor reconstruction")
+            expected = expected[:7] + pressure + gnss
+        elif pressure is not None:
+            expected = expected[:5] + self.altitude_controls + pressure + expected[11:]
         check(expected==channels and label==phase and acquired<=stamp, "raw controller report and radio frame differ")
         if self.live:
             check(stamp-self.sample[1]<40_000_000,"WinMM sample expired before receiver transmission")

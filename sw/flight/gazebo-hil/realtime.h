@@ -15,7 +15,13 @@ static dh_dma_ring radio;
 static volatile uint8_t radio_bytes[256] __attribute__((aligned(4)));
 #endif
 static uint8_t packet[62], phase, length, used, checksum;
+#if defined(GAZEBO_POSITION)
+static uint16_t stick[16];
+#elif defined(GAZEBO_ALTITUDE)
+static uint16_t stick[11];
+#else
 static uint16_t stick[5];
+#endif
 #ifdef GAZEBO_NATIVE_RT
 static uint32_t rc_stamp, imu_stamp;
 #else
@@ -25,16 +31,35 @@ static unsigned rc_valid, low_seen, arm_edge, armed, cut;
 static qf heading_w, heading_z;
 static volatile uint32_t released, running_job, expected_event, timer_fault;
 volatile uint32_t rt_releases, rt_updates, rt_misses, rt_bad_crc, rt_peak_rx;
+#ifdef GAZEBO_POSITION
+#include "position.h"
+#endif
+#ifdef GAZEBO_ALTITUDE
+#include "altitude.h"
+#endif
 
 static void receiver_packet(void) {
     if (packet[0]==0x14 && length>=12 && !packet[3]) { cut=1; low_seen=arm_edge=0; return; }
     if (packet[0]!=0x16 || length<24) return;
-    for (unsigned ch=0; ch<5; ++ch) {
+#ifdef GAZEBO_POSITION
+    /* Packed bit positions are fixed. Constant shifts avoid recomputing them for
+     * each channel during back-to-back 420 kbaud receiver frames. */
+    #pragma GCC unroll 16
+#endif
+    for (unsigned ch=0; ch<sizeof(stick)/sizeof(stick[0]); ++ch) {
         unsigned bit=11*ch, off=1+bit/8;
         unsigned v=packet[off]|((unsigned)packet[off+1]<<8)|((unsigned)packet[off+2]<<16);
         stick[ch]=(v>>(bit%8))&2047;
     }
     rc_stamp=now(); rc_valid=1;
+#ifdef GAZEBO_ALTITUDE
+    altitude_receiver(rc_stamp);
+#endif
+#ifdef GAZEBO_POSITION
+    position_receiver(rc_stamp);
+    if (stick[2]>240 || stick[5]<=1400) { cut=1; arm_edge=low_seen=0; return; }
+    if (!position_centered(stick[6]) && !armed) { arm_edge=low_seen=0; return; }
+#endif
     if (stick[4]<600) {
         if (armed) cut=1;
         low_seen=stick[2]<=240; arm_edge=0;
@@ -95,6 +120,12 @@ __attribute__((interrupt("machine"), aligned(4))) void rt_timer_irq(void) {
 #endif
 
 static void disarm(void) {
+#ifdef GAZEBO_POSITION
+    position_disarm();
+#endif
+#ifdef GAZEBO_ALTITUDE
+    altitude_disarmed();
+#endif
 #ifndef GAZEBO_NATIVE_RT
     __asm__ volatile("csrci mstatus,8" ::: "memory");
 #endif
@@ -106,12 +137,21 @@ static void disarm(void) {
 }
 
 static void pilot_command(void) {
+#ifdef GAZEBO_POSITION
+    uint32_t stamp=now();
+    /* Keep the slower horizontal work on a release between vertical updates. */
+    if (!alt.scheduled || (int32_t)(stamp-alt.next_control)<0) position_control(stamp);
+    qf qx=NTOQ(nav.roll_half), qy=NTOQ(nav.pitch_half);
+    num z=nav.flying && !position_centered(stick[3]) ?
+          MUL(CLAMP(((int)stick[3]-RC_MID)*80,-N(1),N(1)),N(.8)) : 0;
+#else
     num x=CLAMP(((int)stick[0]-RC_MID)*80,-65536,65536);
     num y=CLAMP(((int)stick[1]-RC_MID)*80,-65536,65536);
     num z=CLAMP(((int)stick[3]-RC_MID)*80,-65536,65536);
     /* About 17 degrees roll/pitch at full stick. Integrate the yaw setpoint
      * at one radian/s at full stick, retaining heading on release. */
     qf qx=NTOQ(MUL(x,N(0.15))), qy=NTOQ(MUL(y,N(0.15)));
+#endif
     qf qw=Q(1)-HALFQ(QMUL(qx,qx)+QMUL(qy,qy));
     qf step=MULNQ(z,controller.p.half_dt);
     qf nw=heading_w-QMUL(heading_z,step), nz=heading_z+QMUL(heading_w,step);
@@ -122,8 +162,12 @@ static void pilot_command(void) {
     input.att_cmd[2]=QMUL(heading_w,qy)+QMUL(heading_z,qx);
     input.att_cmd[3]=QMUL(heading_z,qw);
     input.rate_ff[2]=z;
+#ifdef GAZEBO_POSITION
+    input.thrust=0;
+#else
     int throttle=CLAMP((int)stick[2]-RC_LOW,0,RC_HIGH-RC_LOW);
     input.thrust=(throttle*N(0.980665))/820;
+#endif
 }
 
 static int acquire(void) {
@@ -140,17 +184,44 @@ static int acquire(void) {
 static void update_actuators(void) {
     outputs_t out;
     pilot_command();
+#ifdef GAZEBO_ALTITUDE
+    altitude_control(now());
+    if (cut) { disarm(); return; }
+#endif
     control_step(&input,&controller,&out);
+#ifdef GAZEBO_ALTITUDE
+    alt.saturated=0;
+    for (unsigned i=0;i<3;++i)
+        if (out.motor[i]<=50 || out.motor[i]>=2044) alt.saturated=1;
+#ifdef GAZEBO_POSITION
+    nav.limited=alt.saturated;
+#endif
+    if (!altitude_active() && stick[2]<=240) for (unsigned i=0;i<3;++i) out.motor[i]=48;
+#else
     if (stick[2]<=240) for (unsigned i=0;i<3;++i) out.motor[i]=48;
+#endif
     publish(&out);
     ++rt_updates;
 }
 
 static void arm(void) {
     /* Disarmed fixture starts level. A new arm clears old PID and heading history. */
+#ifdef GAZEBO_POSITION
+    qf prior_attitude[4];
+    for (unsigned i=0;i<4;++i) prior_attitude[i]=controller.q[i];
+#endif
     uint8_t *state=(uint8_t *)&controller;
     for (size_t i=offsetof(state_t,notch);i<sizeof(controller);++i) state[i]=0;
+#ifdef GAZEBO_POSITION
+    for (unsigned i=0;i<4;++i) controller.q[i]=prior_attitude[i];
+    /* At a quiet upright pad, q.w/q.z carry its yaw. Keep the accumulated
+     * heading through a deliberate disarm and a later arm on the same pad. */
+    qf nw=prior_attitude[0],nz=prior_attitude[3];
+    qf norm=Q(1.5)-HALFQ(QMUL(nw,nw)+QMUL(nz,nz));
+    heading_w=QMUL(nw,norm); heading_z=QMUL(nz,norm);
+#else
     controller.q[0]=heading_w=Q(1); heading_z=0;
+#endif
     update_actuators();
     TIMER(DH_TIMERS_COMPARE10_OFFSET)=2000;
     TIMER(DH_TIMERS_APPLY_OFFSET)=HALF10;
@@ -167,12 +238,30 @@ static void arm(void) {
 static void rt_run(void) {
     controller.p.half_dt=Q(0.001);
     controller.p.mah_ki_dt=N(0.3*0.002);
+#ifdef GAZEBO_POSITION
+    /* Simulator gyros have no synthetic bias. Slow gravity correction avoids
+     * interpreting horizontal acceleration commands as a stationary gravity vector. */
+    controller.p.mah_kp=N(.06); controller.p.mah_ki_dt=0;
+#endif
     controller.p.accel_alpha=N(1-(1-.1115)*(1-.1115));
     for (unsigned i=0;i<3;++i) {
         pid_params_t *p=&controller.p.hov[i];
         p->ki_dt=N(.25*.002); p->kd_dt=i==2 ? 0 : N(.002/.002); p->d_alpha=N(.36);
         p=&controller.p.fw[i]; p->ki_dt=N(.15*.002); p->kd_dt=N(.001/.002); p->d_alpha=N(.36);
     }
+#ifdef GAZEBO_POSITION
+    /* In the bench plant, normalized hover-mixer torque gives approximately
+     * 19.3 rad/s^2 on roll and 35 rad/s^2 on pitch. Target similar body-rate
+     * damping on those axes before closing the delayed GNSS velocity loop. */
+    controller.p.hov[0].kp=N(.55);
+    controller.p.hov[1].kp=N(.32);
+    for (unsigned i=0;i<2;++i) {
+        controller.p.hov[i].ki_dt=N(.12*.002);
+        controller.p.hov[i].kd_dt=0;
+        controller.p.hov[i].kff=0;
+        controller.p.att_kp_h[i]=N(8);
+    }
+#endif
     /* At model hover one active front hinge gives about 2.19 rad/s² per
      * normalized yaw command. Target ~7.7/s yaw-rate feedback at small tilt. */
     controller.p.hov[2].kp=N(3.5);
@@ -200,6 +289,9 @@ static void rt_run(void) {
 #endif
         }
         receive_radio();
+#ifdef GAZEBO_ALTITUDE
+        if (altitude_supervise(now())) cut=1;
+#endif
         if (timer_fault || cut || (rc_valid && now()-rc_stamp>=RC_LOST_US)) {
             disarm(); continue;
         }
@@ -209,6 +301,13 @@ static void rt_run(void) {
             else if (fresh) update_actuators();
         } else if (fresh && arm_edge && rc_valid && stick[4]>1400 && stick[2]<=240) {
             arm();
+#ifdef GAZEBO_POSITION
+        } else if (fresh) {
+            /* Observe passive rotation while disarmed. Timer outputs stay disabled;
+             * arm() resets all old PID/filter history and retains the attitude only. */
+            outputs_t unused;
+            control_step(&input,&controller,&unused);
+#endif
         }
         running_job=0;
     }

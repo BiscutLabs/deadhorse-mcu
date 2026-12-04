@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from receiver import Pilot, scripted_pilot
+from receiver import AssistedDemand, Pilot, scripted_pilot
 from xbox_xinput import XInputPad
 
 
@@ -95,6 +95,7 @@ class XboxPilot:
     reader: object = None
     record: object = None
     slot: int = 0
+    assisted: bool = False
 
     def __post_init__(self):
         if self.reader is None:
@@ -111,13 +112,13 @@ class XboxPilot:
         if profile != self.profile:
             self.reset_arm()
         self.profile = profile
-        valid = valid_report(raw, profile)
+        valid = valid_report(raw, profile) and (not self.assisted or profile == XINPUT)
         if not valid:
             self.reset_arm()
             label, pilot = "controller-lost", None
         else:
             if profile == XINPUT:
-                _, buttons, _, trigger, left_x, _, right_x, right_y = raw
+                _, buttons, left_trigger, trigger, left_x, left_y, right_x, right_y = raw
                 a, b = bool(buttons & 0x1000), bool(buttons & 0x2000)
                 throttle = trigger/255.
                 def signed(v):
@@ -133,13 +134,19 @@ class XboxPilot:
             # The MCU needs CH3 <=240 twice, first with switch low, then high.
             # 4% caps the low-throttle arm request below that receiver threshold.
             low = throttle <= .04
+            if self.assisted:
+                low = trigger <= 10 and left_trigger <= 10
             if b:
                 self.armed = False
             elif self.previous_a is False and a and low and self.arm_low:
                 self.armed = True
             self.arm_low = low and not self.armed
             self.previous_a = a
-            pilot = Pilot(roll=roll,pitch=pitch,throttle=throttle,yaw=yaw,armed=self.armed)
+            if self.assisted:
+                climb = ((trigger if trigger > 10 else 0) - (left_trigger if left_trigger > 10 else 0)) / 255.
+                pilot = AssistedDemand(signed(left_x),signed(left_y),-signed(right_x),climb,self.armed)
+            else:
+                pilot = Pilot(roll=roll,pitch=pitch,throttle=throttle,yaw=yaw,armed=self.armed)
             label = "armed" if self.armed else "disarmed"
         if phase is not None:
             label = phase
@@ -160,11 +167,11 @@ class XboxPilot:
 class BackgroundXbox:
     """Poll the physical pad independently; only copy a completed snapshot at each RC tick."""
     def __init__(self, slot=0, record=None, reader=None, period=.005, max_age=.040,
-                 clock=time.perf_counter_ns):
+                 clock=time.perf_counter_ns, assisted=False):
         if not 0 < period < max_age < .1:
             raise ValueError("expected 0 < poll period < maximum reading age < 100 ms")
         self.reader = WinMMPad(slot) if reader is None else reader
-        self.mapper = XboxPilot(reader=self.reader)
+        self.mapper = XboxPilot(reader=self.reader,assisted=assisted)
         self.record, self.clock = record, clock
         self.period, self.max_age_ns = period, round(max_age*1e9)
         self.lock = threading.Lock()

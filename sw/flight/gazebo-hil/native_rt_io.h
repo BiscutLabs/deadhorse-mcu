@@ -52,9 +52,23 @@ static unsigned nibble(unsigned char ch) {
     hil_stop(); return 0;
 }
 
+#ifdef GAZEBO_POSITION
+static void position_native_trace(unsigned sequence,uint32_t stamp);
+#endif
+
 static void native_next(void) {
     unsigned run = TIMER(DH_TIMERS_TIMER_RUN_OFFSET) == 7;
     if (started) {
+#ifdef GAZEBO_POSITION
+        if (getenv("DH_POSITION_TRACE")) position_native_trace(sequence,native_us);
+#endif
+#ifdef GAZEBO_ALTITUDE
+        extern volatile unsigned alt_mode;
+        extern volatile num alt_target_m, alt_estimate_m, alt_command;
+        if (getenv("DH_ALT_TRACE"))
+            fprintf(stderr,"%u %u %u %d %d %d\n",sequence,native_us,alt_mode,
+                    alt_target_m,alt_estimate_m,alt_command);
+#endif
         if (run && !prior_run) { adopt_widths(); frame_start = now(); }
         printf("PWM %u", sequence++);
         for (unsigned i=0; i<9; ++i) printf(" %u", run ? (unsigned)active_widths[i] : 0);

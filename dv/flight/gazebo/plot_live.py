@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 
 def plot(folder):
     start = None
+    assisted = False
     samples, pilot, pins = [], [], []
     with (folder / "events.jsonl").open() as source:
         for line in source:
@@ -22,7 +23,8 @@ def plot(folder):
                 continue
             t = (event["host_ns"] - start) / 1e9
             if kind == "pilot":
-                pilot.append((t, *event["channels"][:5]))
+                assisted |= "gnss_word" in event
+                pilot.append((t, *event["channels"][:7]))
             elif kind == "pwm" and (not pins or t - pins[-1][0] >= .015):
                 on = event["valid_mask"] == event["oe_mask"] == 511
                 pins.append((t, *(event["width_us"][:3] if on else (math.nan,)*3)))
@@ -30,13 +32,23 @@ def plot(folder):
                 s = event["state"]
                 w,x,y,z = s["quaternion_wxyz"]
                 pitch = math.degrees(math.asin(max(-1, min(1, 2*(w*y-z*x)))))
-                samples.append((t, s["position"][2], s["roll_deg"], pitch))
+                yaw = math.degrees(math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z)))
+                samples.append((t, *s["position"], s["roll_deg"], pitch, yaw))
     fig, ax = plt.subplots(4, 1, figsize=(10, 8), sharex=True, constrained_layout=True)
+    if assisted:
+        commands = [(t,right,forward,climb,yaw,arm) for t,right,forward,_,yaw,arm,_,climb in pilot]
+        labels = ("Right", "Forward", "Climb", "Left yaw", "Arm")
+        attitude = [(t,yaw) for t,_,_,_,_,_,yaw in samples], ("Heading",)
+        position = [s[:4] for s in samples], ("East", "North", "Height")
+    else:
+        commands, labels = [s[:6] for s in pilot], ("Roll", "Pitch", "Collective", "Yaw", "Arm")
+        attitude = [(s[0],s[4],s[5]) for s in samples], ("Roll", "Pitch")
+        position = [(s[0],s[3]) for s in samples], ("Height",)
     for axis, rows, labels, unit in (
-        (ax[0], pilot, ("Roll", "Pitch", "Collective", "Yaw", "Arm"), "CRSF ticks"),
+        (ax[0], commands, labels, "CRSF ticks"),
         (ax[1], pins, ("Front left", "Front right", "Rear"), "Pulse width (µs)"),
-        (ax[2], [(t,r,p) for t,_,r,p in samples], ("Roll", "Pitch"), "Attitude (°)"),
-        (ax[3], [(t,h) for t,h,_,_ in samples], ("Height",), "Height (m)"),
+        (ax[2], *attitude, "Angle (°)"),
+        (ax[3], *position, "Position (m)"),
     ):
         if rows:
             times, *series = zip(*rows)

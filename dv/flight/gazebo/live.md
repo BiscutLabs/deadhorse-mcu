@@ -1,5 +1,11 @@
 # Live Gazebo plant
 
+## Position-assisted sensor timing
+
+The position-assisted runner adds a 32 ms delay before transmitting each authentic Gazebo sample, using the simulation's absolute wall deadlines. The UDP receive queue can accumulate genuine observations while the renderer is running. The FPGA normally starts with 14 samples in its FIFO (28 ms at 500 Hz). The resulting nominal sensor history is 60 ms. Each measurement retains its own simulation time and the identifier of the physical PWM frame that drove it. The capture records the deadline, host read, scheduled release, and COM write time. The firmware still disables outputs on a 6 ms gap in fresh IMU reads.
+
+To reproduce a pilot incident, select `--pilot assisted-incident --incident-capture <original-run>`. The runner verifies the original recording and supplies the pilot channels at their recorded relative UART epochs. Gazebo generates fresh sensor measurements from the new run's physical actuator outputs. Add `--replay-sensor-delays` to withhold each genuine sample according to the original recording's late delivery. The `assisted-reversals` pilot separately tests full left/right and forward/back reversals.
+
 The native Gazebo Harmonic server advances the Stallion model in 2 ms DART steps.
 The aircraft starts level on three passive test feet with zero rotor thrust.
 The feet have contact geometry only. Mass, inertia, rotors, actuator response and
@@ -56,9 +62,11 @@ first matching hello to its UDP source address/port for the life of the world.
 
 | Packet | Python struct | Contents, in order |
 | --- | --- | --- |
-| Hello or PWM, 54 bytes | `<4s4Q9H` | Four-byte tag `SLH1` or `SLP1`, session, external PWM frame ID, host send time in ns (QPC on Windows), echoed source-wall ns from the most recently received sensor record, nine PWM widths |
+| Hello or PWM, 54 bytes | `<4s4Q9H` | Hello tag `SLH1`, `SLH2`, or `SLH3`, or PWM tag `SLP1`, session, external PWM frame ID, host send time in ns (QPC on Windows), echoed source-wall ns from the most recently received sensor record, nine PWM widths |
 | Wall pacing, 54 bytes | `<4s4Q9H` | `SLC1`, session, increasing physical STATUS request ID, host send time, echoed source-wall time, rate correction in ppm plus 2000, eight zero words |
 | State, 222 bytes | `<4s10Q3I9H27f` | `SLS1`, session, native sequence, simulation ns, planned release ns, post-physics ns, sample send ns, latest accepted frame ID, applied frame ID, native receive ns of latest command, echoed host send ns, flags, cumulative rejected records, cumulative superseded records, nine applied pulse widths, 27 floats as below |
+| State with pressure, 238 bytes | `<4s10Q3I9H27fQd` | `SLS2`, same state fields, then native pressure timestamp (simulation ns) and absolute pressure (binary64 Pa) |
+| State with pressure and GNSS, 286 bytes | SLS2 payload layout followed by `<Q5d` | `SLS3`, native GNSS timestamp (simulation ns), WGS84 latitude and longitude (degrees), ellipsoid altitude (m), east and north velocity (m/s) |
 
 All numeric hello fields following session are zero. PWM IDs must strictly
 increase. A malformed, duplicate, wrong-source or stale reference cannot
@@ -90,6 +98,79 @@ is banked. The quaternion describes FLU relative to ENU.
 The native session joins Gazebo's IMU publication and post-physics observation
 on their exact simulation timestamp. Each live record has `sim_ns = seq *
 2,000,000`. Gaps expose missing physics/IMU pairs or dropped host datagrams.
+The default Python client requests the pressure extension with hello `SLH2`.
+Legacy `SLH1` clients retain the 222-byte packet.
+Each extended record carries the latest available `/stallion/pressure`
+(`gz.msgs.FluidPressure`) whose native timestamp is at or before `sim_ns`.
+Its `pressure_sim_ns` and `pressure_pa` fields repeat between 50 Hz
+publications. Track a change in `pressure_sim_ns` to identify each measurement.
+Both fields are `None` before arrival or in legacy input. The extended
+wire record uses UINT64_MAX with zero pressure for the missing sample.
+
+Score a capture from the transport test against model altitude at each distinct
+pressure timestamp. The test checks 20 ms cadence, retained sample consistency,
+decreasing pressure during ascent and absolute error below 2 Pa against
+the standard sea-level atmosphere. This covers the external Gazebo sensor.
+
+```powershell
+python dv/flight/gazebo/live_plant.py --check-pressure build/flight/F07/live-plant-test/observations.jsonl
+```
+
+The assisted profile starts `LivePlant(..., navigation=True)` and requests
+`SLH3`. Its SDF enables Gazebo's 10 Hz NavSat sensor on `/stallion/gnss`.
+Each packet carries the latest available fix with a source timestamp at or
+before the 500 Hz state. `gnss_sim_ns` identifies each fix and remains
+constant until the next one. Before acquisition the timestamp is UINT64_MAX
+on the wire and the Python GNSS fields are `None`. `gnss_lat_deg`,
+`gnss_lon_deg`, `gnss_alt_m`, `gnss_east_m_s`, and `gnss_north_m_s` come
+from that publication. The host projects geodetic location into
+`gnss_east_m` and `gnss_north_m` using the WGS84 tangent plane at this
+world's zero-latitude, zero-longitude, sea-level ENU datum.
+
+The assisted receiver carries horizontal GNSS on CH12–15 in east position,
+north position, east velocity, north velocity order. Center is 1024 with
+0.04 m/count for position and 0.01 m/s/count for velocity. CH16 uses 0 for
+an invalid fix and cycles through 1–2047 for valid fixes. The receiver
+accepts a new source fix only if its simulation age is under 150 ms. Position
+and velocity on the plant's truth channel are used for independent scoring.
+
+Run the headless two-axis sensor check in a fresh output directory. It compares
+original `gz topic` messages with the UDP fields, checks the 100 ms cadence,
+and compares EN position and velocity with rigid-body truth at the exact fix
+timestamp. The component limits are 0.05 m and 0.05 m/s.
+
+```powershell
+python dv/flight/gazebo/check_native_gnss.py --capture build/flight/F07/navsat-source
+```
+
+The closed-loop native assisted trial runs the built Linux firmware executable
+against the same body-frame stick script and rigid-body trajectory checks used
+for the FPGA. It supplies ten genuine 2 ms IMU samples of history and applies
+the nine native pulse outputs at 250 Hz. The receipt includes replay of the
+captured input bytes, GNSS alignment, handling checks and output cutoff.
+Physical UART, SPI and PWM edges are scored separately in the FPGA capture.
+
+```powershell
+python dv/flight/gazebo/check_assisted_sil.py --firmware build/flight/F07/position-fw02/rt-sil --output build/flight/F07/assisted-native
+```
+
+For the recorded Xbox control-loss incident, add
+`--incident build/flight/F07/xbox-assisted01` and use a fresh output directory.
+The replay verifies the source journal and USB capture digests, matches every
+stored pilot frame to the original MCU UART1 pin capture, and replays CH1–7 at
+the first 2 ms epoch at or after each original relative UART start. CH8–16
+come from the new flight's pressure and GNSS. The captured emergency disarm
+remains a separate final event. The native receipt checks altitude and output
+continuity through the earlier cutoff window and records the maximum replay
+lateness. This measures the original stick inputs under nominal sample timing.
+
+For full-stick reversals at the 32 ms playout and 14-sample FIFO operating
+point, use `--reversals --history-samples 30 --radio-history-samples 16`.
+Each native control tick receives a 60 ms old IMU sample. The receiver uses
+the 32 ms old plant state for barometer and GNSS; the additional 28 ms FIFO
+applies to IMU alone. The native and physical reversal checkers use the same
+body-direction, braking, height and attitude limits.
+
 The release, post-physics, send and command-receive fields use Linux
 `CLOCK_MONOTONIC_RAW`. The host stores its own receive and send QPC timestamps.
 Use differences within a clock domain, e.g. host receipt minus echoed host
@@ -100,7 +181,7 @@ The independent recorded observations retain the state needed for later
 analysis. A mean real-time factor around one does not establish individual
 firmware deadlines or bounded USB latency.
 
-The physical runner queues ten genuine samples before GO. That is 20 ms of
+The earlier manual-collective and altitude-only profiles queue ten genuine samples before GO. That is 20 ms of
 simulation history and leaves six empty slots in the fixture. For transport
 stress, `--fifo-target 14` queues 28 ms of history and leaves two slots. The initial depth
 comes from the fixed prefill. Subsequent depths come from periodic hardware STATUS
@@ -114,7 +195,7 @@ last accepted correction and keeps separate replay protection for pace and PWM.
 The measured 28 ms physical run with isolated simulator and GUI cores had zero
 missed fixture releases, but the scripted negative roll window still measured
 +0.00418 rad/s. This longer sensor history failed the roll reversal check.
-Use the 10-slot flight operating point for handling. [Physical 28 ms capture](../../../build/flight/F07/live-clock02/result.json)
+That comparison applies to the original manual-collective profile. Position-assisted flight has its own timing and handling tests. [Physical 28 ms capture](../../../build/flight/F07/live-clock02/result.json)
 
 Each running STATUS row records its requested `wall_faster_ppm`. Consecutive
 native `deadline_ns` fields measure the actual wall period, with a nominal

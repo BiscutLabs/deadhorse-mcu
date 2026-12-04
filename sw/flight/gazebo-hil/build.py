@@ -16,7 +16,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--realtime", action="store_true", help="500 Hz external receiver bench image")
+    assisted=parser.add_mutually_exclusive_group()
+    assisted.add_argument("--altitude-hold",action="store_true",help="500 Hz bench with pilot-selected barometric height hold")
+    assisted.add_argument("--position-hold",action="store_true",help="500 Hz bench with assisted ground takeoff, velocity and position hold")
+    parser.add_argument("--native",action="store_true",help="also build the interactive 500 Hz host reference")
     args = parser.parse_args()
+    if args.altitude_hold or args.position_hold:
+        args.realtime = True
+    if args.native and not args.realtime:
+        parser.error("--native requires --realtime or --altitude-hold")
     out = args.output.resolve()
     out.relative_to(ROOT / "build")
     out.mkdir(parents=True, exist_ok=False)
@@ -37,6 +45,14 @@ def main():
         flags.append("-DGAZEBO_REALTIME")
         includes.append(ROOT / "sw/hal")
         inputs += [HERE / "realtime.h", ROOT / "sw/hal/dma_ring.h"]
+    if args.altitude_hold or args.position_hold:
+        flags.append("-DGAZEBO_ALTITUDE")
+        inputs.append(HERE / "altitude.h")
+    if args.position_hold:
+        flags.append("-DGAZEBO_POSITION")
+        inputs.append(HERE / "position.h")
+    if args.native:
+        inputs.append(HERE / "native_rt_io.h")
     with (out / "build.log").open("w") as log:
         def run(command):
             subprocess.run(command, cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -69,6 +85,10 @@ def main():
         run([gcc, *flags, "-nostdlib", "-Wl,--gc-sections,--defsym,f01_unified_ram=1",
              f"-Wl,-Map={app}/app.map", "-T", linker, *objects, "-lgcc", "-o", elf])
         run(["riscv64-unknown-elf-objcopy", "-O", "binary", elf, app / "app.bin"])
+        if args.native:
+            run(["gcc","-Os","-Wall","-Wextra","-Werror","-DGAZEBO_NATIVE_RT","-DGAZEBO_REALTIME",
+                 *[d for d in flags if d in ("-DGAZEBO_ALTITUDE","-DGAZEBO_POSITION")],*["-I"+str(d) for d in includes],
+                 *sources[1:],"-o",out/"rt-sil"])
     syms = subprocess.check_output(["riscv64-unknown-elf-nm", "-n", elf], text=True)
     (app / "symbols").write_text(syms)
     symbols = {p[2]: int(p[0], 16) for line in syms.splitlines() if len(p := line.split()) == 3}
@@ -80,12 +100,18 @@ def main():
     (app / "slot-a.flash").write_bytes(nor)
     (out / "bench-nor.hex").write_text("".join(nor[i:i+4].hex() + "\n" for i in range(0, len(nor), 4)))
     profile = "gazebo-realtime-crsf500" if args.realtime else "gazebo-hover-stepped"
+    if args.altitude_hold:
+        profile = "gazebo-realtime-altitude500"
+    if args.position_hold:
+        profile = "gazebo-realtime-position500"
     metadata = dict(profile=profile, sram_layout="unified", main_sram_bytes=32768,
                     application_bytes=30720, payload_bytes=len(payload), allocation=allocation,
                     sha256=hashlib.sha256(nor).hexdigest(),
                     compiler=subprocess.check_output([gcc, "-dumpfullversion"], text=True).strip(),
                     sources={p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                              for p in inputs})
+    if args.native:
+        metadata["native_sha256"]=hashlib.sha256((out/"rt-sil").read_bytes()).hexdigest()
     (app / "expected.json").write_text(json.dumps(metadata, indent=2) + "\n")
     print(f"Gazebo hover firmware: {len(payload)} payload bytes, {allocation} allocated, {metadata['sha256']}")
 

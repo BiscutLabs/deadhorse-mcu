@@ -48,6 +48,19 @@ class Pilot:
         return channel_frame(self.channels())
 
 
+@dataclass(frozen=True)
+class AssistedDemand:
+    right: float = 0.
+    forward: float = 0.
+    yaw_left: float = 0.
+    climb: float = 0.
+    armed: bool = False
+
+    def channels(self):
+        return (stick(self.right), stick(self.forward), LOW, stick(self.yaw_left),
+                HIGH if self.armed else LOW, HIGH, stick(self.climb), *([CENTER] * 9))
+
+
 def scripted_pilot(seconds):
     """A radio test sequence in wall time. Silence exercises receiver loss."""
     if seconds < 1:
