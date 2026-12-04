@@ -8,12 +8,13 @@ from check_altitude import ROOT, image_digests, rc_frame
 
 
 class Encounter:
-    def __init__(self):
+    def __init__(self, button_events=False):
         self.rows = []
         self.east = 0.
         self.fix = [1024]*4+[0]
         self.z = 0.
         self.pressure = round(16*101325)
+        self.button_events = button_events
 
     def hold(self, seconds, *, request=False, armed=True, climb=0., to_height=None,
              speed=0., good_fix=True, radio=True,roll_rate_counts=0):
@@ -32,7 +33,8 @@ class Encounter:
                             1+(k//50)%2047]
             words = self.fix if good_fix else [1024]*4+[0]
             frame = rc_frame(armed,0,True,climb,self.pressure,k//10,
-                             [(2,1811 if request else 172),(7,0x5a6),*enumerate(words,11)])
+                             [(2,1811 if request else 172),(5,1760 if self.button_events else 1811),
+                              (7,0x5a6),*enumerate(words,11)])
             self.rows.append(f"0 0 2048 {roll_rate_counts} 0 0 "+(frame if radio and k%5==0 else "-"))
         return slice(start,start+ticks)
 
@@ -98,6 +100,37 @@ def check(exe, loss):
                 smallest_return_motor_us=min(p[2] for p in pins[returned][-100:]))
 
 
+def check_buttons(exe, action):
+    trial = Encounter(button_events=True)
+    trial.hold(.25,armed=False)
+    trial.hold(.25)
+    trial.hold(2.,climb=.8,to_height=1.8)
+    early = trial.hold(4.,climb=.8,to_height=5.2,request=True)
+    held = trial.hold(1.5,request=True)
+    accepted = trial.hold(.45)
+    trial.hold(.10,request=True)  # stop conversion before the front pods are fully forward
+    trial.hold(.10)              # press again just before the return settles
+    if action == "cancel":
+        final = trial.hold(2.4,request=True)
+    elif action == "lost_fix":
+        trial.hold(.6,good_fix=False)
+        final = trial.hold(2.4)
+    else:
+        final = trial.hold(2.4)
+    pins = trial.play(exe)
+    if any(p[3]>1005 or p[4]<1995 for p in pins[early]+pins[held]):
+        raise ValueError("a rejected low-altitude Y remained armed")
+    if max(p[3] for p in pins[accepted])<1080:
+        raise ValueError("next press after a declined Y did not enter conversion")
+    end = pins[final][-100:]
+    if action == "retry" and min(p[3] for p in end)<1150:
+        raise ValueError("press at the end of a return was lost")
+    if action != "retry" and max(p[3] for p in end)>1005:
+        raise ValueError("cancelled or stale Y restarted conversion")
+    return {"second_press_front_peak_us":max(p[3] for p in pins[accepted]),
+            "last_front_us":end[-1][3]}
+
+
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--firmware",required=True,type=Path)
@@ -109,6 +142,8 @@ if __name__=="__main__":
     try:
         for loss in (False,True):
             result["lost_fix" if loss else "pilot_cancel"]=check(args.firmware.resolve()/"rt-sil",loss)
+        for action in ("retry","cancel","lost_fix"):
+            result["button_"+action]=check_buttons(args.firmware.resolve()/"rt-sil",action)
         result["status"]="passed"
         print(json.dumps(result))
     except ValueError as err:

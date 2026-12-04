@@ -40,7 +40,8 @@ def plot(folder):
         labels = ("Right", "Forward", "Climb", "Left yaw", "Arm")
         if any(sample[3] > 1400 for sample in pilot):
             commands = [(*cmd, sample[3]) for cmd,sample in zip(commands,pilot)]
-            labels += ("Forward-flight request",)
+            label = "Y button edge" if any(sample[6] == 1760 for sample in pilot) else "Forward-flight request"
+            labels = ("Stick right", "Stick forward", "Trigger demand", "Left yaw", "Arm", label)
         attitude = [(t,yaw) for t,_,_,_,_,_,yaw in samples], ("Heading",)
         position = [s[:4] for s in samples], ("East", "North", "Height")
     else:

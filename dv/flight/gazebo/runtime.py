@@ -58,13 +58,13 @@ class Runtime:
                              stdout=log, stderr=subprocess.STDOUT)
                 self.execute("cmake", "--build", dest, "-j4", stdout=log, stderr=subprocess.STDOUT)
 
-    def launch(self, playback=None, live_world=None):
+    def launch(self, playback=None, live_world=None, external_clock=False):
         # Server and GUI have independent lifetimes; the HIL driver owns stepping.
         cmd = ["gz", "sim", "-v", "3", "-s"]
         server_cpu, gui_cpu = [], []
-        if live_world and self.gui:
-            # Keep the software renderer off the physics cores. Read the guest's
-            # allowed CPUs so the command also works in a restricted container.
+        if live_world and (self.gui or external_clock):
+            # Keep wall-clock HIL physics on dedicated cores, including headless
+            # board regressions. A software renderer uses a separate pair.
             topology = self.execute("python3", "-c",
                 "import os,json,pathlib; cpus=sorted(os.sched_getaffinity(0)); "
                 "print(json.dumps([[c,pathlib.Path(f'/sys/devices/system/cpu/cpu{c}/topology/"
@@ -78,7 +78,8 @@ class Runtime:
                 def cpu_list(selected):
                     return ",".join(str(cpu) for group in selected for cpu in group)
                 server_cpu = ["taskset", "-c", cpu_list(groups[-2:])]
-                gui_cpu = ["taskset", "-c", cpu_list(groups[-4:-2])]
+                if self.gui:
+                    gui_cpu = ["taskset", "-c", cpu_list(groups[-4:-2])]
             (self.folder / "cpu-affinity.json").write_text(json.dumps(
                 {"server": server_cpu, "gui": gui_cpu, "allowed_cores": groups}, indent=2))
         if playback:

@@ -1,11 +1,17 @@
 /* Optional external Gazebo bench profile. GNSS ground track is the only speed observation. */
 void vtol_observe(const inputs_t *in,state_t *s);
 static struct {
-    unsigned active, request, high, valid, supported, phase;
+    unsigned active, request, high, valid, supported, phase, pilot_active;
     uint32_t last, support_since, settled_since;
     float speed_ref, speed_i, course_x, course_y, last_speed, incidence_trim;
     outputs_t out;
 } wing;
+
+/* On the Xbox link both transitions of CH3 mean one button press. An
+ * absolute-mode receiver continues to use ordinary low/high switch levels. */
+enum { XBOX_BUTTON_CHANNEL = 1760, RETURN_RETRY_US = 3000000 };
+static unsigned button_stream, pending_press;
+static uint32_t pending_since;
 
 /* Steady, level simulated trim, at 2 m/s increments. The two front figures
  * resolve per-motor thrust into horizontal and vertical microseconds above idle.
@@ -25,19 +31,51 @@ static const wing_trim trim[]={
 static float bound(float x,float lo,float hi) { return x<lo?lo:x>hi?hi:x; }
 static float from_q16(num x) { return x*(1.f/65536.f); }
 static void vtol_disarm(void) {
+    button_stream=pending_press=0;
     wing.active=wing.request=wing.valid=wing.high=0;
-    wing.supported=wing.support_since=0;
+    wing.supported=wing.support_since=wing.pilot_active=0;
     wing.settled_since=wing.phase=0;
     controller.p.mah_kp=N(.06);
 }
 
 static void vtol_receiver(uint32_t stamp) {
-    if (stick[2]<600) { wing.request=wing.high=0; return; }
-    if (stick[2]<=1400 || wing.high) return;
-    wing.high=1;
+    unsigned buttons=stick[5]==XBOX_BUTTON_CHANNEL;
+    if (stick[2]>=600 && stick[2]<=1400) { pending_press=0; return; }
+    unsigned high=stick[2]>1400;
+    if (buttons!=button_stream) {
+        button_stream=buttons; wing.high=high; pending_press=0;
+        return;
+    }
+    if (buttons) {
+        unsigned pressed=high!=wing.high;
+        wing.high=high;
+        if (!armed || stick[4]<600 || cut) { pending_press=0; return; }
+        if (pressed && (wing.request || pending_press)) {
+            wing.request=pending_press=0; return;
+        }
+        if (!pressed && !pending_press) return;
+    } else {
+        if (!high) { wing.request=wing.high=0; return; }
+        if (wing.high) return;
+        wing.high=1;
+    }
     if (!armed || !nav.flying || !position_healthy(stamp) || alt.z<N(3) ||
-        stamp-alt.sample_time>80000 || alt_mode!=ALT_HOLD) return;
-    if (wing.active) return;
+        stamp-alt.sample_time>80000 || alt_mode!=ALT_HOLD) {
+        pending_press=0; return;
+    }
+    if (pending_press && stamp-pending_since>=RETURN_RETRY_US) {
+        pending_press=0; return;
+    }
+    if (wing.active) {
+        /* A press just before the return settles gets a short, cancellable
+         * retry. Never carry a request from the ground or through sensor loss. */
+        if (buttons && !pending_press && wing.speed_ref<3.f &&
+            __builtin_fabsf(wing.last_speed)<3.f) {
+            pending_press=1; pending_since=stamp;
+        }
+        return;
+    }
+    pending_press=0;
     num wx=QTON(heading_w), wz=QTON(heading_z);
     num qw=QTON(controller.q[0]),qx=QTON(controller.q[1]);
     num qy=QTON(controller.q[2]),qz=QTON(controller.q[3]);
@@ -84,6 +122,7 @@ static uint16_t motor_count(float delta) {
 static struct {
     float dt,u,ax,speed,wx,wz,rear,pitch_trim,flap,tail;
     float pitch,pitch_sp,gy,share,rm,ym,az,pm;
+    float bank_command, pitch_command;
 } guidance;
 
 static void vtol_speed(uint32_t stamp) {
@@ -132,7 +171,21 @@ static void vtol_attitude(uint32_t stamp) {
     float qy=controller.q[2]*(1.f/1073741824.f),qz=controller.q[3]*(1.f/1073741824.f);
     float pitch=2*(qw*qy-qx*qz),roll=2*(qw*qx+qy*qz);
     float cy=1-2*(qy*qy+qz*qz),sy=2*(qx*qy+qw*qz);
-    float bank=wing.supported && wing.request ? .15f*from_q16(position_stick(stick[0])) : 0;
+    int pilot=wing.supported && wing.request;
+    float bank=0, lever=0;
+    if (pilot) {
+        float right=from_q16(position_stick(stick[0]));
+        lever=from_q16(position_stick(stick[1]));  /* positive FLU pitch is nose down */
+        guidance.bank_command+=bound(.35f*right-guidance.bank_command,-.48f*dt,.48f*dt);
+        bank=guidance.bank_command;
+        guidance.pitch_command+=bound(lever-guidance.pitch_command,-.95f*dt,.95f*dt);
+    } else {
+        if (wing.supported || wing.pilot_active) {
+            alt.target=alt.z; alt.rate=0;
+        }
+        wing.pilot_active=0;
+        guidance.bank_command=guidance.pitch_command=0;
+    }
     float yaw_rate=-.448f*bank;  /* level coordinated turn at 22 m/s */
     float lateral=from_q16(nav.vel[0])*wing.course_y-from_q16(nav.vel[1])*wing.course_x;
     if (!wing.request && fresh && wing.speed_ref<3)
@@ -164,6 +217,12 @@ static void vtol_attitude(uint32_t stamp) {
             }
             nav.roll_half=(num)(32768.f*roll);
             nav.pitch_half=(num)(32768.f*pitch);
+            /* The hover rate PID last ran before conversion. Restart its
+             * derivative at the real filtered gyro, not that old sample. */
+            for (unsigned i=0;i<3;++i) {
+                controller.hov[i].prev=controller.lpf[i].y1;
+                controller.hov[i].d_f=0;
+            }
             alt.trim=N(.980665);
             return;
         }
@@ -175,17 +234,48 @@ static void vtol_attitude(uint32_t stamp) {
     float braking=bound(-ax,0,3);
     /* Groundspeed alone leaves a persistent incidence trim error in wind.
      * Adapt from the independent barometric height loop while wings carry load. */
-    if (wing_share>.35f && stamp-alt.sample_time<=80000)
+    /* Independent wing support precedes the end of the conversion transient.
+     * Any elevator demand takes control immediately. With a centered stick,
+     * finish settling the conversion height or hand over after eight seconds. */
+    int manual_pitch=pilot && (wing.pilot_active || lever!=0 ||
+                     !position_centered(stick[6]) || stamp-wing.support_since>=8000000 ||
+                     (__builtin_fabsf(height_error)<.055f && __builtin_fabsf(vz)<.10f && u>21.7f));
+    if (!manual_pitch && wing_share>.35f && stamp-alt.sample_time<=80000)
         wing.incidence_trim=bound(wing.incidence_trim-.025f*height_error*dt,-.12f,.12f);
     /* Incidence affects lift before surfaces acquire full moment authority.
      * Avoid suppressing the vertical loop twice during their overlap. */
     float incidence_share=bound((speed-6.f)/9.f,0,1);
     float pitch_sp=pitch_trim-(1-wing_share)*.102f*braking
-                  +incidence_share*bound(wing.incidence_trim-.09f*height_error
+                  +incidence_share*bound(wing.incidence_trim-(wing.request?.14f:.09f)*height_error
                                      +.11f*(vz-from_q16(alt.rate)),-.22f,.22f);
+    if (manual_pitch) {
+        /* Match the conversion elevator at takeover. In wing-borne flight
+         * re-trim from vertical speed with the stick centered. Absolute
+         * pressure altitude supplies only the return/floor safeguards. */
+        if (!wing.pilot_active) {
+            wing.incidence_trim=bound(pitch_sp-pitch_trim-.11f*vz,-.14f,.14f);
+            wing.pilot_active=1;
+        } else if (stamp-alt.sample_time<=80000) {
+            /* At a steady ground speed the speed controller's thrust bias
+             * estimates the change in drag in the qualified wind range.
+             * Leak vertical-rate trim toward that equilibrium: an isolated
+             * barometer displacement must not become a persistent target. */
+            float drag_trim=wing.speed_i*(.16f-.05f*wing.speed_i);
+            float rate_trim=0;
+            if (lever==0 && guidance.pitch_command==0 && __builtin_fabsf(vz)<.45f &&
+                __builtin_fabsf(vz)>.004f) rate_trim=.25f*vz;
+            wing.incidence_trim=bound(wing.incidence_trim+dt*(rate_trim+
+                                      .30f*(drag_trim-wing.incidence_trim)),-.14f,.14f);
+        }
+        pitch_sp=pitch_trim+wing.incidence_trim+.11f*vz+.34f*guidance.pitch_command;
+        az=0;
+    }
+    /* Banking rotates lift away from vertical. Add aerodynamic incidence
+     * in proportion to the coordinated-turn load increment (~bank²/2). */
+    if (pilot) pitch_sp-=(.34f-.32f*wing.speed_i)*bank*bank;
     float terminal=!wing.request ? bound((3.f-speed)/2.f,0,1) : 0;
     float pm=.15f*((31.f-12.f*terminal)*(pitch_sp-pitch)-(8.f-2.5f*terminal)*gy);
-    float rm=.22f*(29.f*(bank-roll)-8.f*gx);
+    float rm=.22f*((29.f-10.f*terminal)*(bank-roll)-(8.f-2.f*terminal)*gx);
     float ym=.30f*(9.f*yaw_error+5.f*(yaw_rate-gz));
     /* Only release the lifting motor after multiple fresh fixes show enough
      * forward speed even with a 2 m/s tailwind, stable pressure and attitude. */
@@ -197,7 +287,9 @@ static void vtol_attitude(uint32_t stamp) {
         if (!credible) wing.support_since=0;
         else if (!wing.support_since) wing.support_since=stamp;
         else if (stamp-wing.support_since>=300000) wing.supported=1;
-    } else if (u<18.f || vz< -1.1f || __builtin_fabsf(roll)>.55f || alt.target-alt.z>N(1.5)) {
+    } else if (u<18.f || vz< -1.1f-2.65f*bound(guidance.pitch_command,0,1) ||
+               __builtin_fabsf(roll)>.55f || alt.z+alt.v<N(1.5) || alt.z+alt.v>N(19)) {
+        alt.target=alt.z; alt.rate=0;
         wing.request=wing.supported=wing.support_since=0;
     }
     guidance.pitch=pitch; guidance.pitch_sp=pitch_sp; guidance.gy=gy;

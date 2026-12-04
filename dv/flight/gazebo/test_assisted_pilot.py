@@ -36,7 +36,9 @@ class AssistedPilotTest(unittest.TestCase):
                     (0x8000,1811),(0x8000,1811),(0,1811),(0x8000,172),
                     (0,172),(0x8000,1811),(0xa000,172)]
         for buttons, expected in sequence:
-            self.assertEqual(self.sample(buttons=buttons)[2], expected)
+            channels = self.sample(buttons=buttons)
+            self.assertEqual(channels[2], expected)
+            self.assertEqual(channels[5], 1760)
         self.sample()
         self.sample(buttons=0x1000)
         self.sample()

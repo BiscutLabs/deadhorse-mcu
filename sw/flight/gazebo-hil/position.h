@@ -2,6 +2,9 @@
 static struct {
     num pos[2], vel[2], anchor[2], slew[2], integral[2];
     num roll_half,pitch_half;
+#ifdef GAZEBO_VTOL
+    num yaw_rate;
+#endif
     uint32_t time,control_time;
     unsigned token, samples, tracking, moving, flying, climb_ready, launch, limited;
     uint32_t landing_since;
@@ -17,6 +20,9 @@ static void forget_horizontal(void) {
 static void position_disarm(void) {
     nav.flying=nav.climb_ready=nav.launch=nav.landing_since=nav.limited=0;
     nav.roll_half=nav.pitch_half=0;
+#ifdef GAZEBO_VTOL
+    nav.yaw_rate=0;
+#endif
     forget_horizontal();
 }
 

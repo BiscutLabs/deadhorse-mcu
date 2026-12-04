@@ -106,8 +106,20 @@ def main():
     allocation = symbols["__app_used"]
     image = bundle(payload + bytes(-len(payload) % 4), bytes.fromhex("73005010"),
                    start_lite=False, allocation=allocation, main_sram_kib=32)
-    nor = flash({1: image}, stride=20480)
-    (app / "slot-a.flash").write_bytes(nor)
+    flash_path = app / "slot-a.flash"  # Historical artifact name consumed by the fixture.
+    layout = "slot-a"
+    if len(image)<=20480:
+        nor = flash({1: image}, stride=20480)
+        flash_path.write_bytes(nor)
+    else:
+        # Use the existing ABI3 factory layout for a larger standalone app.
+        # The attached NOR models 64 KiB followed by erased flash.
+        layout = "golden"
+        packager = ROOT / "sw/host/package_app.py"
+        inputs += [packager, ROOT / "dv/soc/boot/image.py"]
+        subprocess.run([sys.executable,packager,"--bin",app/"app.bin","--output",flash_path,
+                        "--layout",layout,"--allocation",str(allocation),"--require-f"],check=True)
+        nor = flash_path.read_bytes()
     (out / "bench-nor.hex").write_text("".join(nor[i:i+4].hex() + "\n" for i in range(0, len(nor), 4)))
     profile = "gazebo-realtime-crsf500" if args.realtime else "gazebo-hover-stepped"
     if args.altitude_hold:
@@ -116,7 +128,7 @@ def main():
         profile = "gazebo-realtime-position500"
     if args.vtol:
         profile = "gazebo-realtime-vtol500"
-    metadata = dict(profile=profile, sram_layout="unified", main_sram_bytes=32768,
+    metadata = dict(profile=profile, flash_layout=layout, sram_layout="unified", main_sram_bytes=32768,
                     application_bytes=30720, payload_bytes=len(payload), allocation=allocation,
                     sha256=hashlib.sha256(nor).hexdigest(),
                     compiler=subprocess.check_output([gcc, "-dumpfullversion"], text=True).strip(),

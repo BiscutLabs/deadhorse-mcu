@@ -127,7 +127,7 @@ class LivePlant:
                        stdout=log,stderr=subprocess.STDOUT)
             rt.execute("cmake","--build",target,"--target","stallion-plant","-j2",
                        stdout=log,stderr=subprocess.STDOUT)
-        rt.launch(live_world=world)
+        rt.launch(live_world=world, external_clock=publish_port)
         if rt.gui:
             rt.follow()
             rt.verify_view([0,0,.1])

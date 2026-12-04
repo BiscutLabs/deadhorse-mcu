@@ -162,12 +162,13 @@ def audit(folder, meta):
     last_rc_before_loss = cutoff_board_us = None
     source = meta["source"]
     pressure_state, prior_pressure = None, (None, 0, 0)
-    vtol = source in ("vtol-script","xbox-vtol") or meta.get("vtol_hover_regression",False)
+    vtol = source in ("vtol-script","vtol-buttons","vtol-airplane","vtol-yaw-release","xbox-vtol") or meta.get("vtol_hover_regression",False)
     wide = False
     assisted = vtol or source in ("assisted-script","xbox-assisted","assisted-incident","assisted-ringdown","assisted-reversals")
     prior_gnss = (None, GNSS_EMPTY, 0)
     require(assisted or source in ("xbox","xbox-replay","scripted-crsf","altitude-script","xbox-altitude"), "unrecognized pilot source")
-    xbox = XboxReports("xbox" if source == "xbox-altitude" else source) if source in ("xbox","xbox-replay","xbox-altitude","xbox-assisted","xbox-vtol") else None
+    xbox = XboxReports("xbox" if source == "xbox-altitude" else source,
+                       meta.get("y_button_events", False)) if source in ("xbox","xbox-replay","xbox-altitude","xbox-assisted","xbox-vtol") else None
     outputs = XboxOutputs(meta["initial"]["time_us"]) if xbox else None
     active_stick_seen = False
     recent_ages = deque(maxlen=500)

@@ -56,11 +56,14 @@ class AssistedDemand:
     climb: float = 0.
     armed: bool = False
     cruise_requested: bool = False
+    y_button_level: bool | None = None
 
     def channels(self):
-        mode = HIGH if self.armed and self.cruise_requested else LOW
+        bit = self.cruise_requested if self.y_button_level is None else self.y_button_level
+        mode = HIGH if self.armed and bit else LOW
         return (stick(self.right), stick(self.forward), mode, stick(self.yaw_left),
-                HIGH if self.armed else LOW, HIGH, stick(self.climb), *([CENTER] * 9))
+                  HIGH if self.armed else LOW, HIGH if self.y_button_level is None else 1760,
+                  stick(self.climb), *([CENTER] * 9))
 
 
 def scripted_pilot(seconds):

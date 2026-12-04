@@ -47,11 +47,12 @@ def demands(raw, profile):
 
 class XboxReports:
     """Decode original report bytes/fields, independently of the live mapper."""
-    def __init__(self, source):
+    def __init__(self, source, button_events=False):
         check(source in ("xbox", "xbox-assisted", "xbox-vtol", "xbox-replay"), "unknown Xbox source")
         self.live = source != "xbox-replay"
         self.assisted = source in ("xbox-assisted", "xbox-vtol")
         self.vtol = source == "xbox-vtol"
+        self.button_events = button_events
         self.previous_y, self.forward_requested = None, False
         self.slot = None
         self.previous_a = None
@@ -196,6 +197,8 @@ class XboxReports:
         if self.assisted:
             channels[5:7] = [1811,channel(vertical)]
             if self.vtol:
+                if self.button_events:
+                    channels[5] = 1760
                 y = bool(raw[1] & 0x8000)
                 if not self.armed:
                     self.forward_requested = False

@@ -207,11 +207,22 @@ static void pilot_command(void) {
         position_control(stamp);
     }
 #ifdef GAZEBO_VTOL
-    if (wing.active && wing.valid) { input.thrust=0; return; }
+    if (wing.active && wing.valid) { nav.yaw_rate=0; input.thrust=0; return; }
 #endif
     qf qx=NTOQ(nav.roll_half), qy=NTOQ(nav.pitch_half);
     num z=nav.flying && !position_centered(stick[3]) ?
           MUL(CLAMP(((int)stick[3]-RC_MID)*80,-N(1),N(1)),N(.8)) : 0;
+#ifdef GAZEBO_VTOL
+    /* Advance the hold heading through the stopping turn. A discontinuous
+     * rate request leaves the reference behind the moving front hinges. */
+    num yaw_error=z-nav.yaw_rate;
+    /* A 0.256 s taper smooths the end of the 1.6 rad/s² slew. Round away
+     * from zero so the reference reaches exactly zero on release. */
+    num yaw_delta=(yaw_error+(yaw_error<0 ? -127 : 127))/128;
+    yaw_delta=CLAMP(yaw_delta,-N(1.6*.002),N(1.6*.002));
+    nav.yaw_rate+=yaw_delta;
+    z=nav.yaw_rate;
+#endif
 #else
     num x=CLAMP(((int)stick[0]-RC_MID)*80,-65536,65536);
     num y=CLAMP(((int)stick[1]-RC_MID)*80,-65536,65536);
@@ -230,6 +241,11 @@ static void pilot_command(void) {
     input.att_cmd[2]=QMUL(heading_w,qy)+QMUL(heading_z,qx);
     input.att_cmd[3]=QMUL(heading_z,qw);
     input.rate_ff[2]=z;
+#ifdef GAZEBO_VTOL
+    /* Feed the known command ramp forward by 80 ms in the rate loop.
+     * The accumulated heading is still the integral of the reference. */
+    input.rate_ff[2]+=40*yaw_delta;
+#endif
 #ifdef GAZEBO_POSITION
     input.thrust=0;
 #else

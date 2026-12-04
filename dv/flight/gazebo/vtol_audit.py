@@ -37,6 +37,9 @@ class Sample:
     xy: tuple = (0.,0.)
     horizontal_speed: float = 0.
     pitch_deg: float = 0.
+    stick_forward: int = 992
+    stick_yaw: int = 992
+    stick_climb: int = 992
 
     def wing_support(self):
         return self.speed > 15 and self.forward > 0 and self.wing > .75 * WEIGHT_N
@@ -62,7 +65,8 @@ def sample(stamp, pos, velocity, quat, tilt, speed, wing, pulses, ch, live):
                   tuple(map(math.degrees, tilt)), wing, tuple(pulses),
                   bool(ch and ch[4] > 1400), bool(ch and ch[2] > 1400), live,
                   ch[0] if ch else 992,heading,track,bank,
-                  tuple(pos[:2]),math.hypot(*velocity[:2]),pitch)
+                  tuple(pos[:2]),math.hypot(*velocity[:2]),pitch,
+                  ch[1] if ch else 992,ch[3] if ch else 992,ch[6] if ch else 992)
 
 
 def relative_angles(angles):

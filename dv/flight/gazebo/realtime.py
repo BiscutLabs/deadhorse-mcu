@@ -20,7 +20,7 @@ from sensor_playout import SensorPlayout, source_delays
 
 PREFILL = 10  # 20 ms flight operating point. The separate 14-slot stress profile uses 28 ms.
 RECORDED_SOURCES = ("assisted-incident", "assisted-ringdown")
-VTOL_SOURCES = ("vtol-script", "xbox-vtol")
+VTOL_SOURCES = ("vtol-script", "vtol-buttons", "vtol-airplane", "vtol-yaw-release", "xbox-vtol")
 ASSISTED_SOURCES = (*VTOL_SOURCES, "assisted-script", "xbox-assisted", "assisted-reversals", *RECORDED_SOURCES)
 FLIGHT_PROFILES = {
     "altitude-script": "gazebo-realtime-altitude500", "xbox-altitude": "gazebo-realtime-altitude500",
@@ -229,6 +229,8 @@ def capture(args, pilot_source=scripted_pilot):
                   wall_pacing=f"fifo{args.fifo_target}-v1",
                   commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
     vtol_hover = getattr(args,"vtol_hover",False)
+    if args.source == "xbox-vtol":
+        report["y_button_events"] = True
     if vtol_hover:
         report["vtol_hover_regression"] = True
     sources = [p for sub in (ROOT / "dv/flight/gazebo", ROOT / "sw/flight")
@@ -313,6 +315,12 @@ def capture(args, pilot_source=scripted_pilot):
             from incident_audit import audit
         elif args.source == "vtol-script":
             from vtol_audit import audit
+        elif args.source == "vtol-buttons":
+            from vtol_buttons import audit
+        elif args.source == "vtol-airplane":
+            from airplane_audit import audit
+        elif args.source == "vtol-yaw-release":
+            from check_hover_yaw import audit_board as audit
         elif args.source == "assisted-script":
             from assisted_audit import audit
         elif args.source == "altitude-script":
@@ -385,7 +393,8 @@ def main():
         parser.error("hold sessions require a running reloadable fixture, --bench-release and --firmware")
     if args.duration is None:
         args.duration = {"xbox": 300, "xbox-altitude": 300, "altitude-script": 85,
-                         "xbox-assisted": 900, "xbox-vtol": 900, "vtol-script": 85, "assisted-script": 85, "assisted-reversals": 55}.get(args.pilot, 10)
+                         "xbox-assisted": 900, "xbox-vtol": 900, "vtol-script": 85, "vtol-buttons": 85,
+                         "vtol-airplane": 88, "vtol-yaw-release": 40, "assisted-script": 85, "assisted-reversals": 55}.get(args.pilot, 10)
     if not 10 <= args.duration <= 3600:
         parser.error("use 10 to 3600 seconds to cover the receiver-loss scenario")
     if args.pilot == "altitude-script":
@@ -394,6 +403,16 @@ def main():
     if args.pilot == "vtol-script":
         from assisted_pilot import AssistedRadio, VTOL
         return capture(args, AssistedRadio(scenario=VTOL, vtol=True))
+    if args.pilot in ("vtol-buttons", "vtol-airplane", "vtol-yaw-release"):
+        from assisted_pilot import AssistedRadio
+        if args.pilot == "vtol-buttons":
+            from vtol_buttons import button_scenario
+            scenario = tuple(button_scenario())
+        elif args.pilot == "vtol-airplane":
+            from airplane_audit import AIRPLANE as scenario
+        else:
+            from check_hover_yaw import YAW_RELEASE as scenario
+        return capture(args, AssistedRadio(scenario=scenario, vtol=True))
     if args.pilot == "assisted-script":
         from assisted_pilot import AssistedRadio
         return capture(args, AssistedRadio(vtol=args.vtol_hover))

@@ -109,7 +109,7 @@ class XboxPilot:
         self.previous_a = None
         self.arm_low = self.armed = False
         self.previous_y = None
-        self.cruise_requested = False
+        self.y_level = False
 
     def consume(self, seconds, raw, phase=None, profile=PROFILE):
         if profile != self.profile:
@@ -151,12 +151,12 @@ class XboxPilot:
                 if self.vtol:
                     y = bool(buttons & 0x8000)
                     if not self.armed:
-                        self.cruise_requested = False
+                        self.y_level = False
                     elif was_armed and y and self.previous_y is False:
-                        self.cruise_requested = not self.cruise_requested
+                        self.y_level = not self.y_level
                     self.previous_y = y
                 pilot = AssistedDemand(signed(left_x),signed(left_y),-signed(right_x),climb,
-                                       self.armed,self.cruise_requested)
+                                       self.armed,y_button_level=self.y_level if self.vtol else None)
             else:
                 pilot = Pilot(roll=roll,pitch=pitch,throttle=throttle,yaw=yaw,armed=self.armed)
             label = "armed" if self.armed else "disarmed"
