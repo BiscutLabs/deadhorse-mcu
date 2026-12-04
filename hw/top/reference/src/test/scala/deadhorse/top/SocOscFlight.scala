@@ -4,8 +4,8 @@ import chisel3._
 import _root_.circt.stage.ChiselStage
 
 /** Passive RVFI observations of the unchanged production assembly. */
-class SocOscFlight(rom: String) extends SocAnalogModelTest(
-    "build/t20/map/soc.json",SocProduction.config().uart,rom) {
+class SocOscFlight(rom: String, unifiedSram: Boolean=false) extends SocAnalogModelTest(
+    "build/t20/map/soc.json",SocProduction.config().uart,rom,Some(new SocI1Config(fpgaUnifiedSram=unifiedSram))) {
   val rvfi=digital.rvfi.toSeq.map { case(name,signal)=>
     val port=IO(Output(chiselTypeOf(signal))).suggestName(name)
     port:=signal;name->port

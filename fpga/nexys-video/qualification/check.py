@@ -51,22 +51,29 @@ def reset_rows(actual, targets):
     return set(matches)
 
 
-def sram_rows(pins, actual):
+def sram_rows(pins, actual, main_sram_kib=16):
+    if main_sram_kib not in (16, 32):
+        raise ValueError(f"Unsupported main SRAM size: {main_sram_kib} KiB")
+    main = "core/soc/digital/memory/outputs_memory"
+    retained = "core/soc/digital/subsystem/retained/memory"
+    counts = {main if n == 0 else f"{main}_{n}": 1024 for n in range(main_sram_kib // 4)}
+    counts[retained] = 512
+    seen = Counter()
     expected = set()
     reset_targets = set()
     for pin in pins:
-        main = re.fullmatch(r"core/soc/digital/memory/outputs_memory(?:_[1-3])?/memory_ext/[^/]+/(DP|SP)\.(HIGH|LOW)/WE", pin)
-        retained = re.fullmatch(r"core/soc/digital/subsystem/retained/memory/memory_ext/[^/]+/(DP|SP)\.(HIGH|LOW)/WE", pin)
-        if main:
-            clock, src, dest = "aon", "core/soc/digital/subsystem/channels_1/channel/held_reg/C", "main8"
-        elif retained:
+        bank, _, leaf = pin.partition("/memory_ext/")
+        if bank not in counts or not re.fullmatch(r"[^/]+/(DP|SP)\.(HIGH|LOW)/WE", leaf):
+            raise ValueError(f"Unreviewed physical write-enable {pin}")
+        seen[bank] += 1
+        if bank == retained:
             clock, src, dest = "main8", "core/soc/digital/subsystem/debugger/dm/i_dm_csrs/dmcontrol_q_reg[ndmreset]/C", "aon"
         else:
-            raise ValueError(f"Unreviewed physical write-enable {pin}")
+            clock, src, dest = "aon", "core/soc/digital/subsystem/channels_1/channel/held_reg/C", "main8"
         expected.add((clock, dest, "CDC-13", src, pin))
         reset_targets.add((dest, "CDC-13", pin))
     expected.update(reset_rows(actual, reset_targets))
-    if len(expected) != 9216:
+    if seen != counts or len(expected) != 2 * sum(counts.values()):
         raise ValueError("Incomplete physical SRAM inventory")
     return expected
 
@@ -93,7 +100,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(checkpoint, build_report, out):
+def run(checkpoint, build_report, out, main_sram_kib=16):
     out.relative_to(ROOT / "build")
     out.mkdir(parents=True, exist_ok=False)
     vivado = shutil.which("vivado")
@@ -109,7 +116,7 @@ def run(checkpoint, build_report, out):
         return [vivado, "-mode", "batch", "-nojournal", "-nolog", "-source",
                 str(HERE / script), "-tclargs", str(checkpoint)]
 
-    command(tcl("inventory.tcl"), "inventory.log")
+    command([*tcl("inventory.tcl"), str(main_sram_kib)], "inventory.log")
     actual = rows(out / "cdc.rpt")
     if actual != rows(build_report):
         raise ValueError("Routed checkpoint differs from the implementation CDC report")
@@ -118,7 +125,7 @@ def run(checkpoint, build_report, out):
                  checkpoint, out / "board-phase"], "board-phase.log")
     except (OSError, subprocess.SubprocessError):
         (out / "result.json").write_text(json.dumps({
-            "checkpoint_sha256": before, "errors": {"board_phase": "See board-phase.log"},
+            "checkpoint_sha256": before, "main_sram_kib": main_sram_kib, "errors": {"board_phase": "See board-phase.log"},
             "counts": {}, "unwaived": sorted(actual),
         }, indent=2) + "\n")
         raise
@@ -130,8 +137,9 @@ def run(checkpoint, build_report, out):
                 raise ValueError("Missing POR timing result")
             return por_rows()
         if name == "sram":
-            command([sys.executable, HERE / "sram_qualify.py", checkpoint, out / name], "sram.log")
-            return sram_rows((out / "write-enables.txt").read_text().splitlines(), actual)
+            command([sys.executable, HERE / "sram_qualify.py", checkpoint, out / name,
+                     "--main-sram-kib", str(main_sram_kib)], "sram.log")
+            return sram_rows((out / "write-enables.txt").read_text().splitlines(), actual, main_sram_kib)
         command([sys.executable, HERE / name / "run.py", checkpoint, out / name], name + ".log")
         return {tuple(row) for row in json.loads((out / name / "covered.json").read_text())}
 
@@ -148,7 +156,7 @@ def run(checkpoint, build_report, out):
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 errors[name] = str(error)
     missing = sorted(actual - set().union(*covered.values()))
-    report = {"checkpoint_sha256": before, "counts": {k: len(v) for k, v in covered.items()},
+    report = {"checkpoint_sha256": before, "main_sram_kib": main_sram_kib, "counts": {k: len(v) for k, v in covered.items()},
               "errors": errors, "unwaived": missing}
     (out / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     if missing or errors or digest(checkpoint) != before:
@@ -161,5 +169,6 @@ if __name__ == "__main__":
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("report", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--main-sram-kib", type=int, choices=(16, 32), default=16)
     args = parser.parse_args()
-    run(args.checkpoint.resolve(strict=True), args.report.resolve(strict=True), args.output.resolve())
+    run(args.checkpoint.resolve(strict=True), args.report.resolve(strict=True), args.output.resolve(), args.main_sram_kib)

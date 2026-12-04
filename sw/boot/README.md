@@ -11,6 +11,15 @@ maps and build `build/t36/rom/rom.hex`. The compiler, source/map hashes, image,
 symbols, size and stack-use outputs are recorded in its build receipt. Reuse
 requires exact source and artifact identity. Nothing generated is committed.
 
+For the unified 32 KiB FPGA fixture, run
+`python3 sw/boot/build_rom.py --main-sram-kib 32 --output build/flight/F01/unified-rom32`
+inside the pinned environment, using a fresh output directory. This build reserves
+`0x20007800..0x20007fff` for ROM configuration, retained context, recovery staging,
+globals and stack. Applications may load up to 30 KiB below that range.
+Pass `main_sram_kib=32` to `dv/soc/boot/image.py`'s bundle builder and choose a
+flash slot stride large enough for the bundle header and all three payloads.
+The production ROM and the bundle builder default to the 16 KiB layout.
+
 UART0 recovery uses gateway-v1 framing with the restricted firmware capability
 profile: reserved staging RAM and commit-last inactive-slot updates. It is not
 an unrestricted hardware gateway. JTAG is the fallback; there is no I2C loader.

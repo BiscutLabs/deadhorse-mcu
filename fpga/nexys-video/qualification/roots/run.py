@@ -20,14 +20,22 @@ def expected_rows(actual):
     pin = reset + "pin/"
     ar = pin + "ar/second_reg/C"
     br = pin + "br/second_reg/C"
+    # audit.tcl checks the full four-input AND, identifies all four AON
+    # flops, and times all paths to the pin at both thresholds in all six phases.
+    # Vivado reports one representative AON launch for that receiving pin.
+    warm = reset + "released_warmMain_r/first_reg/D"
+    launches = {br, reset + "released_consumerAon_aonConsumerRelease/release_stage_1_reg/C",
+                "core/soc/clocks/bootstrap/stable_reg/C", "core/soc/clocks/executor/mainDone_reg/C"}
+    warm_rows = {row for row in actual if row[4] == warm}
+    allowed = {("aon", "main8", "CDC-10", launch, warm) for launch in launches}
+    if len(warm_rows) != 1 or not warm_rows <= allowed:
+        raise ValueError(f"Missing, duplicate or unverified warm-release finding: {warm_rows}")
     return {
         ("aon", "main8", "CDC-1", br, pin + "ba/metastable_reg/D"),
         ("main8", "aon", "CDC-1", ar, pin + "ab/metastable_reg/D"),
         ("aon", "mmcm48", "CDC-10", br, "core/soc/clocks/dividerRelease/metastable_reg/D"),
         ("aon", "mmcm48", "CDC-10", br, "osc_enable_meta_reg/D"),
-        ("aon", "main8", "CDC-10", reset + "released_consumerAon_aonConsumerRelease/release_stage_1_reg/C",
-         reset + "released_warmMain_r/first_reg/D"),
-    } | reset_rows(actual, {("main8", "CDC-10", pin + "ar/first_reg/CLR"),
+    } | warm_rows | reset_rows(actual, {("main8", "CDC-10", pin + "ar/first_reg/CLR"),
                             ("aon", "CDC-10", pin + "br/first_reg/CLR")})
 
 

@@ -3,9 +3,11 @@
 set board [file dirname [file normalize [info script]]]
 set products [file normalize [file join $board ../../build]]
 set out [file normalize [pwd]]
-if {$argc != 1 || ![string match "$products/*" $out]} {
-    error "Run from a fresh build directory and supply the routed checkpoint"
+if {$argc ni {1 2} || ![string match "$products/*" $out]} {
+    error "Run from a fresh build directory and supply the routed checkpoint and optional main SRAM KiB (16 or 32)"
 }
+set mainRamKiB [expr {$argc == 2 ? [lindex $argv 1] : 16}]
+if {$mainRamKiB ni {16 32}} {error "Unsupported main SRAM size: $mainRamKiB KiB"}
 set checkpoint [file normalize [lindex $argv 0]]
 if {![string match "$products/*" $checkpoint] || ![file isfile $checkpoint] ||
     [file exists qualification] || [file exists nexys-video.bit]} {

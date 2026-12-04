@@ -1,10 +1,10 @@
 package deadhorse.top
 
-/** One fixed feature set. The only trial choices are frequency and USB stub.
+/** One fixed production feature set. The FPGA development profile can enlarge main SRAM.
   * Some-valued fields preserve existing connection/observation APIs; none can
   * be absent, and there is no feature-copy API or alternate production profile.
   */
-final class SocI1Config(val mainMHz: Int=8,val realUsb: Boolean=true) {
+final class SocI1Config(val mainMHz: Int=8,val realUsb: Boolean=true,val fpgaUnifiedSram: Boolean=false) {
   require(Set(8,9).contains(mainMHz))
   val uart="build/t20/i1/uart/uart_regs.json"
   val spi="build/t20/i1/spi_host/spi_host_regs.json"

@@ -6,7 +6,7 @@ import deadhorse.lib._
 
 /** Custom DMI target. Transport reset flushes replies/commands which have not
   * reached RegBlock; it never resets the independent destructive-test owner. */
-class SramDmi(json: String) extends RawModule {
+class SramDmi(json: String, mainAddressBits: Int=12) extends RawModule {
   val clk=IO(Input(Clock()));val reset_n=IO(Input(Bool()))
   val epoch_n=IO(Input(Bool()))
   val clear=IO(Input(Bool()))
@@ -14,7 +14,7 @@ class SramDmi(json: String) extends RawModule {
   val start=IO(Output(Bool()));val keyed=IO(Output(Bool()))
   val busy=IO(Input(Bool()));val done=IO(Input(Bool()));val failed=IO(Input(Bool()))
   val rejected=IO(Input(Bool()));val resetAck=IO(Input(Bool()))
-  val failAddress=IO(Input(UInt(32.W)));val result=IO(Input(new MarchResult))
+  val failAddress=IO(Input(UInt(32.W)));val result=IO(Input(new MarchResult(mainAddressBits)))
   val clearing=clear
   val regs=Module(new RegBlock(json,withClear=true));regs.clk:=clk;regs.rst_n:=reset_n;regs.clear.get:=clearing
   val commandLive=withClockAndReset(clk,(!reset_n).asAsyncReset) {
@@ -53,6 +53,7 @@ class SramDmi(json: String) extends RawModule {
   * epoch_n includes cold and external-pin reset, never ndmreset/testHold.
   * All cross-domain data uses the shared FIFO, levels the shared synchronizer. */
 class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=false,sharedPinFence: Boolean=false) extends RawModule {
+  require(aonWords <= 4096, "retained March port has a 12-bit word address")
   protected def localMainOpening(clock: Clock, parent: Bool): Bool = {
     val release=Module(new ResetRelease)
     release.clk:=clock;release.reset_n:=parent
@@ -66,11 +67,12 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
   val commandOpen=IO(Output(Bool()))
   val start=IO(Input(Bool()));val keyed=IO(Input(Bool()));val authorized=IO(Input(Bool()))
   val mainReset_n=IO(Input(Bool()));val aonReset_n=IO(Input(Bool()))
-  val main=IO(new SramPort(12));val aon=IO(new SramPort(12))
+  private val mainAddressBits = 12 max log2Ceil(mainWords)
+  val main=IO(new SramPort(mainAddressBits));val aon=IO(new SramPort(12))
   val mainOwn=IO(Output(Bool()));val aonOwn=IO(Output(Bool()))
   val resetHold=IO(Output(Bool()));val busy=IO(Output(Bool()));val done=IO(Output(Bool()))
   val failed=IO(Output(Bool()));val rejected=IO(Output(Bool()));val resetAck=IO(Output(Bool()))
-  val failAddress=IO(Output(UInt(32.W)));val result=IO(Output(new MarchResult))
+  val failAddress=IO(Output(UInt(32.W)));val result=IO(Output(new MarchResult(mainAddressBits)))
   def release(clock: Clock): Bool={
     val r=Module(new ResetRelease);r.clk:=clock;r.reset_n:=cold_n;r.released
   }
@@ -123,7 +125,7 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
     val state=RegInit(idle);val remoteDone=RegInit(false.B)
     val remoteResult=RegInit(0.U.asTypeOf(new MarchResult))
     val finished=RegInit(false.B);val bad=RegInit(false.B);val denied=RegInit(false.B)
-    val record=RegInit(0.U.asTypeOf(new MarchResult));val address=RegInit(0.U(32.W))
+    val record=RegInit(0.U.asTypeOf(new MarchResult(mainAddressBits)));val address=RegInit(0.U(32.W))
     run:=mainOpen && state===running
     done:=mainOpen && finished;failed:=mainOpen && bad;rejected:=mainOpen && denied;result:=record;failAddress:=address
     fifo.pop:=fifo.valid
@@ -138,7 +140,12 @@ class SramBist(mainWords: Int=4096,aonWords: Int=768,qualifiedResets: Boolean=fa
     }
     when(state===running && m.done && remoteDone && remoteBusy) {
       bad:=m.result.failed || remoteResult.failed
-      record:=Mux(m.result.failed,m.result,remoteResult)
+      val remote = if (mainAddressBits == 12) remoteResult else {
+        val expanded = Wire(new MarchResult(mainAddressBits))
+        expanded := remoteResult
+        expanded
+      }
+      record:=Mux(m.result.failed,m.result,remote)
       address:=Mux(m.result.failed,"h20000000".U+(m.result.address<<2),
         Mux(remoteResult.failed,"h30000000".U+(remoteResult.address<<2),0.U))
       state:=relinquish

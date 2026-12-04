@@ -121,7 +121,7 @@ if {$mode eq "structure"} {
     truth $on/PRE [list $root/released_coldAon_r/second_reg] {!$bit(0)}
     truth $boot/CLR [list $root/released_coldAon_r/second_reg] {!$bit(0)}
     truth board_up_reg/CLR {clock_ready_reg} {!$bit(0)}
-    foreach c [list $on $aon_ready $boot $br] {
+    foreach c [list $on $aon_ready $boot $br $main_done] {
         if {[get_clocks -of_objects [one_pin $c/C]] ne "aon"} {error "Unknown eligibility clock at $c"}
     }
     # With a locked MMCM, board_up only rises. Before its one startup

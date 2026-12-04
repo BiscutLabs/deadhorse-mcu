@@ -3,10 +3,14 @@
 set_param general.maxThreads 6
 set scriptRoot [file dirname [file normalize [info script]]]
 source [file join $scriptRoot sram_logic.tcl]
-if {[llength $argv]<2} {error "Expected routed checkpoint, check mode and optional phase"}
+if {[llength $argv] ni {2 3 4}} {error "Expected routed checkpoint, check mode, optional phase and main SRAM KiB"}
 set checkpoint [file normalize [lindex $argv 0]]
 set mode [lindex $argv 1]
-set phase [expr {[llength $argv]==3 ? [lindex $argv 2] : 0}]
+set phase [expr {[llength $argv]>=3 ? [lindex $argv 2] : 0}]
+set mainRamKiB [expr {[llength $argv]==4 ? [lindex $argv 3] : 16}]
+if {$mainRamKiB ni {16 32}} {error "Unsupported main SRAM size: $mainRamKiB KiB"}
+set mainBanks [expr {$mainRamKiB / 4}]
+set expectedRams [expr {$mainBanks * 1024 + 512}]
 if {$mode ni {structure hold ordinary bist transfer} || $phase ni {0 1 2 3 4 5}} {error "Invalid check group or phase"}
 open_checkpoint $checkpoint
 set route [report_route_status -return_string]
@@ -31,13 +35,13 @@ create_generated_clock -name main8 -source [get_pins $div/level_reg/C] -edges [l
 create_generated_clock -name aon -source [get_pins lf_level_reg/C] -edges {1463 2927 4391} [get_pins lf_buf/O]
 create_generated_clock -name por -source [get_pins por_level_reg/C] -edges {47 95 143} [get_pins por_buf/O]
 set rams [get_cells -hier -filter {REF_NAME == RAMD64E}]
-if {[llength $rams]!=4608} {error "Unexpected writable primitive inventory: [llength $rams]"}
+if {[llength $rams]!=$expectedRams} {error "Unexpected writable primitive inventory: [llength $rams], expected $expectedRams"}
 set bankNames [dict create]
 foreach c $rams {
  if {![regexp {^(.+)/memory_ext/} $c whole bank]} {error "Writable RAM outside named bank: $c"}
  dict set bankNames $bank 1
 }
-if {[dict size $bankNames]!=5} {error "Unexpected bank count"}
+if {[dict size $bankNames]!=$mainBanks+1} {error "Unexpected bank count"}
 set causes [dict create]
 dict set causes cpu [one [get_pins -quiet {button[0].stable_reg/Q}] cpu_button]
 dict set causes brown [one [get_pins -quiet {button[1].stable_reg/Q}] brownout_button]
@@ -112,9 +116,9 @@ proc zeroRefs {assigns} {
 }
 # The only unclocked pin on each RAM is a disconnected, arcless device-model WADR7.
 set unconnected [get_pins -of_objects $rams -filter {REF_PIN_NAME == WADR7}]
-if {[llength $unconnected]!=4608 || [llength [get_nets -quiet -segments -of_objects $unconnected]] || [llength [get_timing_arcs -quiet -of_objects $unconnected]]} {error "Unexpected WADR7 connectivity"}
+if {[llength $unconnected]!=$expectedRams || [llength [get_nets -quiet -segments -of_objects $unconnected]] || [llength [get_timing_arcs -quiet -of_objects $unconnected]]} {error "Unexpected WADR7 connectivity"}
 set allw [get_pins -of_objects $rams -filter {REF_PIN_NAME == WE || REF_PIN_NAME == I || (REF_PIN_NAME =~ WADR* && REF_PIN_NAME != WADR7)}]
-if {[llength $allw]!=41472} {error "Unexpected connected write-pin inventory"}
+if {[llength $allw]!=9*$expectedRams} {error "Unexpected connected write-pin inventory"}
 puts "CHECK $mode phase=$phase device=[get_property PART [current_design]] banks=[dict size $bankNames] write_pins=[llength $allw] checkpoint=$checkpoint"
 if {$mode in {ordinary bist transfer}} {
  # The structural proof gives an independent controlling Boolean argument. Keep all

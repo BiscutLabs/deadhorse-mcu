@@ -64,8 +64,8 @@ class SramWordBank(depth: Int=1024,target: SramTarget=SramTarget.Model,image: Op
   }
 }
 
-class MarchResult extends Bundle {
-  val failed=Bool();val address=UInt(12.W);val expected=UInt(32.W)
+class MarchResult(addressBits: Int=12) extends Bundle {
+  val failed=Bool();val address=UInt(addressBits.W);val expected=UInt(32.W)
   val observed=UInt(32.W);val phase=UInt(3.W)
 }
 
@@ -73,17 +73,18 @@ class MarchResult extends Bundle {
   * run stays asserted through completion; dropping it relinquishes the port.
   * Functional reset must remain asserted for every destructive operation. */
 class SramMarch(words: Int,withClear: Boolean=false) extends RawModule {
-  require(words>=2 && words<=4096)
+  require(words>=2 && words<=8192)
+  private val addressBits = 12 max log2Ceil(words)
   val clk=IO(Input(Clock()));val reset_n=IO(Input(Bool()))
   val clear=if(withClear) Some(IO(Input(Bool()))) else None
   val run=IO(Input(Bool()));val permitted=IO(Input(Bool()))
-  val busy=IO(Output(Bool()));val done=IO(Output(Bool()));val result=IO(Output(new MarchResult))
-  val memory=IO(new SramPort(12))
+  val busy=IO(Output(Bool()));val done=IO(Output(Bool()));val result=IO(Output(new MarchResult(addressBits)))
+  val memory=IO(new SramPort(addressBits))
   protected def completed(last: Bool): Bool=last
   withClockAndReset(clk,(!reset_n).asAsyncReset) {
     val idle :: write :: read :: compare :: complete :: Nil=Enum(5)
-    val state=RegInit(idle);val address=RegInit(0.U(12.W));val phase=RegInit(0.U(3.W))
-    val failure=RegInit(0.U.asTypeOf(new MarchResult))
+    val state=RegInit(idle);val address=RegInit(0.U(addressBits.W));val phase=RegInit(0.U(3.W))
+    val failure=RegInit(0.U.asTypeOf(new MarchResult(addressBits)))
     val descending=phase===3.U || phase===4.U
     val expected=Mux(phase===2.U || phase===4.U,"hffffffff".U,0.U)
     memory.enable:=reset_n && !clear.getOrElse(false.B) && run && permitted && (state===write || state===read)

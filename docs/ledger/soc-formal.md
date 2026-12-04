@@ -1,5 +1,9 @@
 # SoC formal evidence
 
+## FW14 Nexys Video upper CPU data bank, 2026-12-03
+
+Measured at `a1f5caa8` plus the F01 working tree with `python3 -B dv/flight/bench/formal/check.py build/flight/F01/ram32-formal02` in the pinned environment. SBY with Bitwuzla checked seven assertions **bounded to 12 steps** on the full 4,096-word model. The outside-bank response cover reached step 3 and the full-word write/read cover reached step 6. Flipping incoming data bit zero produced the expected byte mismatch at step 6. The modeled master leaves at least one grant-free edge after each accepted transfer. Word address, tracked location, byte enables, write contents and other bus responses are arbitrary. RAM starts unspecified; the reference checks each byte after a known write. Measured solver time for the bounded job was 2 s elapsed. [Harness](../../dv/flight/bench/formal/RuntimeRamFormal.scala) · [Physical test report](../plan/tasks/reports/F01.md#32-kib-prototype-and-autopilot-capacity)
+
 ## T20 GPIO/ADC/timer logical contract — 2026-11-21
 
 Measured on `72bcfacc0916b6c00d54f5c4518ab16aa46c5a47` plus the source-hashed

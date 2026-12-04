@@ -14,12 +14,27 @@ static void write_reg(unsigned off,uint32_t v) {
 #define DH_RING_READ(offset) registers[(offset)/4]
 #define DH_RING_WRITE(offset,value) write_reg(offset,value)
 #include "dma_ring.h"
+#ifdef EXPECT_MAIN_KIB
+_Static_assert(DH_SOC_PERFORMANCE_SRAM_SIZE == EXPECT_MAIN_KIB * 1024u, "unexpected DMA memory map");
+#endif
 int main(void) {
     dh_dma_ring r;uint32_t n;
     assert(!dh_dma_ring_start(&r,4,0,0x20000000,8));
     assert(!dh_dma_ring_start(&r,0,3,0x20000000,8));
     assert(!dh_dma_ring_start(&r,0,0,0x20000000,1));
-    assert(!dh_dma_ring_start(&r,0,0,0x20003fff,2));
+    if (DH_SOC_PERFORMANCE_SRAM_SIZE == 32768u) {
+        assert(dh_dma_ring_start(&r,0,0,0x20003fff,2));
+        dh_dma_ring_abort(&r);
+        assert(dh_dma_ring_start(&r,0,2,0x20007ffc,4));
+        assert(registers[0x20/4] == 0x20007ffc);
+        dh_dma_ring_abort(&r);
+        assert(!dh_dma_ring_start(&r,0,0,0x20007fff,2));
+        assert(!dh_dma_ring_start(&r,0,0,0x20008000,4));
+    } else {
+        assert(DH_SOC_PERFORMANCE_SRAM_SIZE == 16384u);
+        assert(!dh_dma_ring_start(&r,0,0,0x20003fff,2));
+        assert(!dh_dma_ring_start(&r,0,0,0x20004000,4));
+    }
     for(unsigned c=0;c<4;c++) for(unsigned uart=0;uart<3;uart++) {
         memset(registers,0,sizeof registers);
         assert(dh_dma_ring_start(&r,c,uart,0x20000103,5));

@@ -4,8 +4,8 @@
 ENTRY(_start)
 MEMORY
 {
-    APP (rwx) : ORIGIN = 0x20000000, LENGTH = 14K
-    COLD (r)  : ORIGIN = 0x10ff0000, LENGTH = 8K
+    APP (rwx) : ORIGIN = DEFINED(f01_qemu_replay) ? 0x80000000 : 0x20000000, LENGTH = 14K
+    COLD (r)  : ORIGIN = DEFINED(f01_qemu_replay) ? 0x80ff0000 : 0x10ff0000, LENGTH = 8K
 }
 
 SECTIONS
@@ -22,7 +22,11 @@ SECTIONS
         __data_load = .;
         . += SIZEOF(.data);
     } > APP
-    .data : AT(__data_load) { *(.data .data.* .sdata .sdata.*) } > APP
+    .data : AT(__data_load) {
+        __data_begin = .;
+        *(.data .data.* .sdata .sdata.*)
+        __data_end = .;
+    } > APP
     .bss (NOLOAD) : {
         . = ALIGN(16);
         __bss_start = .;

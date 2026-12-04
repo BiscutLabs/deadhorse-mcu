@@ -5,15 +5,16 @@ import json
 from pathlib import Path
 import sys
 
-import serial
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "dv/soc/boot"))
 from wire_protocol import replies, request
 
 
-def check(port):
-    base = 0x20003980  # public ABI3 recovery staging window
+def check(port, main_sram_kib=16):
+    if main_sram_kib not in (16, 32):
+        raise ValueError("unsupported main SRAM geometry")
+    import serial
+    base = 0x20000000 + main_sram_kib*1024 - 0x680
     pattern = bytes((i * 19) % 256 for i in range(32))
     sequence = 0x4100
     with serial.Serial(port, 115200, timeout=2, write_timeout=2) as uart:
@@ -44,6 +45,8 @@ def check(port):
 
         if exchange(5, 0) != bytes.fromhex("00014448303517010000"):
             raise ValueError("wrong discovery response")
+        if main_sram_kib == 32 and exchange(1, 0x20003980) != b"\x02":
+            raise ValueError("old recovery staging window did not return DENIED")
         saved = read()
         # Ensure the original contents differ for the host comparison.
         if saved == pattern:
@@ -65,6 +68,7 @@ def check(port):
             if read() != saved:
                 raise ValueError("original staging contents were not restored")
     return dict(target="physical Nexys Video", port=port, firmware="production ROM DH05",
+                main_sram_kib=main_sram_kib, staging_address=base,
                 staging_bytes=len(pattern), masked_write_verified=True, denied_read_verified=True,
                 restored_sha256=hashlib.sha256(saved).hexdigest())
 
@@ -72,12 +76,13 @@ def check(port):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port")
+    parser.add_argument("--main-sram-kib", type=int, choices=(16, 32), default=16)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     output = args.output.resolve()
     output.relative_to(ROOT / "build")
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x") as file:
-        result = check(args.port)
+        result = check(args.port, args.main_sram_kib)
         json.dump(result, file, indent=2)
         print(result)

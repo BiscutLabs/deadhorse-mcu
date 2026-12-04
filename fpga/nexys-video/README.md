@@ -25,6 +25,15 @@ DRC and utilization reports beside the routed checkpoint. A successful gate
 produces `nexys-video.bit`. All generated inputs and outputs live under
 `build/`. Track qualification status in [T47](../../docs/plan/tasks/reports/T47.md).
 
+The 32 KiB flight prototype uses a single main SRAM for instructions, data
+and DMA. Add `--main-sram-kib 32 --placement-reference build/t47/production-final/nexys-video.bit`
+to the build command and choose a fresh output directory. The reference is
+the qualified 16 KiB release used for incremental placement. The new image
+gets its own complete routed timing and reset checks. The
+[flight firmware](../../sw/flight/resource-proof/) and
+[board test procedure](../../dv/flight/bench/README.md#unified-32-kib-fpga-image)
+describe the 30 KiB application window and the two-cable test.
+
 The build reopens that checkpoint for the memory and clock-crossing checks.
 `qualification/result.json` lists outstanding findings by both clocks,
 rule, launch pin and destination pin. Each check uses the implemented
@@ -35,6 +44,14 @@ directory in the same Vivado command shell.
 ```powershell
 python fpga/nexys-video/qualification/check.py build/t47/board01/routed.dcp build/t47/board01/cdc.rpt build/t47/board01-recheck
 ```
+
+The default FPGA build has four 4 KiB main SRAM banks. For the flight firmware
+prototype, pass `--main-sram-kib 32` to `build.py` to build eight banks and
+the matching boot ROM. Both profiles include the 2 KiB retained bank.
+When independently rechecking a 32 KiB route, add `--main-sram-kib 32` to the
+qualification command above. The result records the selected size in
+`main_sram_kib` and checks the routed write pins in each bank.
+Use the same `--main-sram-kib 32` flag with `dv/soc/fpga/memory_contract.py` to check reset, write masks and retention on the main and retained SRAM primitives in that emission.
 
 The FPGA maps the production masked SRAM model to distributed RAM. Cold or
 external reset inhibits all SRAM writes. In ordinary operation, a watchdog or

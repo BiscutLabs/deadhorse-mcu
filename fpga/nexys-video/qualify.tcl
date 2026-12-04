@@ -78,7 +78,8 @@ foreach net [get_nets -of_objects $clock_pins] {
 }
 # Reopen the immutable image for the physically scoped CDC and SRAM checks.
 # No Vivado waiver removes a row from the raw inventory used for comparison.
-if {[catch {exec python [file join $board qualification check.py] $checkpoint [file normalize cdc.rpt] [file normalize qualification] > physical.log 2>@1}]} {
+if {![info exists mainRamKiB]} {set mainRamKiB 16}
+if {[catch {exec python [file join $board qualification check.py] $checkpoint [file normalize cdc.rpt] [file normalize qualification] --main-sram-kib $mainRamKiB > physical.log 2>@1}]} {
     lappend issues "physical qualification or unwaived critical CDC (see qualification/result.json and physical.log)"
 }
 if {[llength $issues]} {error "FPGA qualification failed: $issues"}

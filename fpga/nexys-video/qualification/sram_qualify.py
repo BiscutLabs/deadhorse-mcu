@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("checkpoint", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("--workers", type=int, default=2)
+parser.add_argument("--main-sram-kib", type=int, choices=(16, 32), default=16)
 args = parser.parse_args()
 source = Path(__file__).resolve().parent
 dcp = args.checkpoint.resolve(strict=True)
@@ -43,6 +44,8 @@ def run(task):
     script = {"pulse": "sram_pulse.tcl", "external": "sram_external.tcl"}.get(mode, "sram_mode.tcl")
     cmd = [vivado, "-mode", "batch", "-source", str(source / script),
            "-tclargs", str(dcp), mode, str(phase)]
+    if script == "sram_mode.tcl":
+        cmd.append(str(args.main_sram_kib))
     with (work / "host.log").open("w") as stream:
         start = subprocess.run(cmd, cwd=work, stdout=stream, stderr=subprocess.STDOUT)
     log = (work / "host.log").read_text(errors="replace").splitlines()

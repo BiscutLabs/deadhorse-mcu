@@ -88,11 +88,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emit", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--main-sram-kib", type=int, choices=(16, 32), default=16)
     args = parser.parse_args()
     out = args.output.resolve()
     out.relative_to(ROOT / "build")
     out.mkdir(parents=True, exist_ok=False)
-    for depth, bank in ((1024, "SramWordBank"), (512, "SramWordBank_4")):
+    main_banks = args.main_sram_kib // 4  # 1,024 32-bit words per bank
+    for depth, bank in ((1024, "SramWordBank"), (512, f"SramWordBank_{main_banks}")):
         for fault in ("none", "wrong-row", "torn-word", "inhibit-bypass"):
             check(args.emit, out, depth, bank, fault)
 

@@ -148,7 +148,7 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | State | ID | Scope | Owner | Evidence |
 | --- | --- | --- | --- | --- |
 | [x] | FWPLAN | [Stallion flight firmware plan and hand-off briefs](17-flight-firmware.md) | Codex | [Report](tasks/reports/FWPLAN.md). FW9 and FW10 approved. Fast CI passed its active checks; see the report for deferrals. |
-| [~] | F01 | [Prove firmware timing, RAM and recorder throughput](tasks/F01-resource-proof.md) | Codex | FW13 allows simulated inputs on the FPGA and production RTL. Integrated resource and timing evidence remains open. [Report](tasks/reports/F01.md) |
+| [~] | F01 | [Prove firmware timing, RAM and recorder throughput](tasks/F01-resource-proof.md) | Codex | The unified 32 KiB FPGA verified 600,000 fixed-point releases at 1 kHz and the SPI transfer deadline. Fixed and hybrid met 1 kHz in RTL with modeled slow services. Hard float missed 500 Hz. FW2/Q16, protocol parsing, actuator timing and integrated reset remain open. [Measurements](tasks/reports/F01.md) |
 | [ ] | F02 | [Build the independent Stallion model and replay suite](tasks/F02-plant-replay.md) | — | Unassigned |
 | [ ] | F03 | [Integrate scheduled I/O on the production HAL](tasks/F03-runtime-drivers.md) | — | Unassigned |
 | [ ] | F04 | [Qualify estimation, control and nine outputs](tasks/F04-estimation-control.md) | — | Unassigned |
@@ -337,9 +337,27 @@ production verification debt. T31 is withdrawn rather than deferred work.
 
 ## Log
 
+- 2026-12-03: Under FW14, the Nexys Video now runs one 32 KiB main SRAM for code, data and DMA. Both images passed routed qualification. The physical board passed ROM staging readback, the 16 KiB boundary probes, and 600,000 fixed-point releases at 1 kHz with simulated inputs. Worst frame and SPI transfer measured 7,287 and 1,167 cycles. The fixed-point link with candidate navigation state leaves 13,936 B after reserves. The production 16 KiB ASIC emission matched the release byte for byte. [F01 report](tasks/reports/F01.md)
+
+- 2026-12-03: F01 rebuilt and programmed the FW14 32 KiB Nexys Video. All 600,000 simulated-input control releases met 1 kHz and all 4,096 upper-bank history words matched. A separate linked layout used 2,552 B for candidate navigation and telemetry data. The integrated executable still has 112 B of lower-bank margin beyond reserve. [Board run](tasks/reports/F01.md#32-kib-fpga-build-and-board-run-2026-12-03) · [Autopilot capacity](tasks/reports/F01.md#32-kib-prototype-and-autopilot-capacity)
+
+- 2026-12-03: Reprogrammed the 16 KiB Nexys Video and verified another 600,000 fixed-point releases with simulated inputs and zero deadline misses. Production RTL selected the newer valid A or B image and booted golden when both field payloads were damaged. [Physical run](tasks/reports/F01.md#physical-fpga-repeat-with-simulated-inputs-2026-12-03) · [Cold boot tests](tasks/reports/F01.md#cold-boot-with-a-damaged-firmware-slot-2026-12-03)
+
+- 2026-12-03: Approved FW14. Flight firmware development may use a 32 KiB main SRAM fixture on the Nexys Video. The ASIC-fit measurement uses the production 16 KiB map and ABI3 window. [Decision](17-flight-firmware.md#decisions-for-the-user)
+
+- 2026-12-03: The workstation verified all 600,000 records transmitted by the Nexys Video with the recorder queue and four modeled slow-job allocations active. Fixed-point control delivered 1 kHz with 725 cycles of minimum measured slack. Separate RTL measurements met control and SPI timing for the fixed-point 500 Hz fallback after spacing shutdown polls. Hard float remains outside the modeled budget. [F01 report](tasks/reports/F01.md#combined-sensor-startup-and-armed-workload-2026-12-03)
+
+- 2026-12-03: Charged four planned slow services on production RTL. Fixed and hybrid completed all 128 releases; hard float exceeded 16,000 cycles at two optimization settings. Two startup fault injections stopped before the first release. Both 1 kHz profiles keep the required SRAM reserve, with 112 B and 32 B beyond it respectively. [Measurements](tasks/reports/F01.md#combined-sensor-startup-and-armed-workload-2026-12-03)
+
+- 2026-12-03: F01 booted all three combined profiles with modeled BMI270 startup, concurrent receiver traffic and recorder DMA. Each preserved the 960 B SRAM reserve and met deadlines across 128 releases with byte-stream receiver service. Hard float had 958 cycles remaining on its worst release before adding slow services. [Combined-image results](tasks/reports/F01.md#combined-sensor-startup-and-armed-workload-2026-12-03)
+
 - 2026-12-03: Approved FW13. Simulated inputs and Nexys Video runs count for F01–F07, with production RTL peers covering unwired interfaces. F08 owns physical recorder, sensor, actuator and packaged-silicon qualification. F01 is active on the integrated firmware resource proof.
 
-- 2026-12-03: F01 acceptance rerun on the Nexys Video and production RTL. The sampled transfer deadlines and diagnostic A/B/golden boots passed. Both startup-fixture links failed the SRAM reserve. Full CI stopped at USB timing and packet qualification after 15 stages passed their active checks. F01 remains blocked. [Run details](tasks/reports/F01.md#full-acceptance-attempt-2026-12-02-to-2026-12-03)
+- 2026-12-03: F01 verified 600,000 fixed-point releases on Nexys Video at 1 kHz, 64,000 B/s to the workstation, and a maximum observed SPI completion of 146.125 µs. The short physical 500 Hz float test also passed. All 16 firmware diagnostic checks passed, including paired ROM boots. The hard-float startup fixture leaves 976 B free. Durable-media and integrated flight-load acceptance remain open. [Run details](tasks/reports/F01.md#continued-firmware-checks-2026-12-03)
+
+- 2026-12-03: Resumed F01 startup placement and loaded-loop measurements on the firmware branch.
+
+- 2026-12-03: F01 acceptance rerun on the Nexys Video and production RTL. The sampled transfer deadlines and diagnostic A/B/golden boots passed. Both startup-fixture links failed the SRAM reserve. The end-to-end run awaits external hardware. Separately, full repository CI stopped at USB timing and packet qualification after 15 stages passed their active checks. [Run details](tasks/reports/F01.md#full-acceptance-attempt-2026-12-02-to-2026-12-03)
 
 - 2026-12-02: Two qualified bench images cold-booted the fixed-point workload on the physical Nexys Video. Starting SPI before RX descriptor programming reduced the maximum software-observed transfer bound from 151.625 to 145.125 µs across six reads per image. Bench04 remains loaded. F01 end-to-end acceptance is blocked by the missing fixtures and recorder.
 

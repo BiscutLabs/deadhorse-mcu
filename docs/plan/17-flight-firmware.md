@@ -151,5 +151,6 @@ Flight release is separate from a passing FPGA run. (1) Physical prop-off bench 
 | FW11 | Boot and cold storage | Keep immutable ABI3 and qualify a separately provisioned data area first; if executable cold segments are required, seek separate boot/rollback decision. |
 | FW12 / Q13 | Arming, battery source, watchdog and failsafe policy | Approve measurable timeouts, voltage source, action ladder and loss-of-control containment before closing release gates. |
 | FW13 | Prototype acceptance | Approved 2026-12-03. Accept simulated inputs for F01–F07 using host, production RTL and Nexys Video evidence. F08 owns real-device, silicon and flight qualification. |
+| FW14 | Nexys Video main SRAM | Approved 2026-12-03. Use one unified 32 KiB main SRAM for instruction fetch, CPU data and peripheral DMA on the FPGA. The FPGA boot profile reserves the top 2 KiB, giving firmware a contiguous 30 KiB window. Report upper-address execution and DMA evidence alongside the production 16 KiB ASIC and its 14 KiB ABI3 application-window results. |
 
 See [F01–F08 task briefs](tasks/README.md#stallion-flight-firmware). Only STATUS records progress.

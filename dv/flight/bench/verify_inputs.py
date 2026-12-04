@@ -16,7 +16,19 @@ def digest(path):
         return hashlib.file_digest(f,"sha256").hexdigest()
 
 
-def verify(out, baseline, bit):
+def snapshot(out, baseline, emissions=()):
+    """Identify immutable graft inputs while the base release is being checked."""
+    files = [baseline, out/"bench-nor.hex",
+             *(out/"board-app"/name for name in ("slot-a.flash", "app.elf", "expected.json"))]
+    for directory in emissions:
+        sources = sorted(directory.glob("*.sv"))
+        if not sources:
+            raise ValueError(f"No emitted peer sources in {directory}")
+        files.extend(sources)
+    return {p.resolve().relative_to(PRODUCTS).as_posix(): digest(p) for p in files}
+
+
+def verify(out, baseline, bit, runtime_ram=False, unified_sram=False):
     for path in (out,baseline,bit):
         path.resolve().relative_to(PRODUCTS)
     subprocess.run([sys.executable,"-B",BITFILE,"verify",bit],check=True)
@@ -26,6 +38,16 @@ def verify(out, baseline, bit):
     app=out/"board-app"
     flash=app/"slot-a.flash"
     expected=json.loads((app/"expected.json").read_text())
+    qualification=json.loads((bit.parent/"qualification"/"result.json").read_bytes())
+    base_kib=qualification.get("main_sram_kib", 16)
+    layout=expected.get("sram_layout")
+    if unified_sram:
+        if runtime_ram or base_kib != 32 or layout != "unified" or expected.get("main_sram_bytes") != 32768:
+            raise ValueError("unified firmware requires a qualified 32 KiB main-memory implementation")
+    elif base_kib != 16 or layout == "unified":
+        raise ValueError("unified SRAM configuration mismatch")
+    elif expected.get("main_sram_bytes") == 32768 and not runtime_ram:
+        raise ValueError("firmware requires the upper 16 KiB runtime bank")
     raw=flash.read_bytes()
     if len(raw)!=65536 or hashlib.sha256(raw).hexdigest()!=expected["sha256"]:
         raise ValueError("wrong flash image")
@@ -39,5 +61,10 @@ def verify(out, baseline, bit):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("out","checkpoint","bit"): parser.add_argument(name,type=Path)
+    parser.add_argument("--runtime-ram", action="store_true")
+    parser.add_argument("--unified-sram", action="store_true")
+    parser.add_argument("--snapshot", action="store_true", help="identify inputs only, without granting release")
+    parser.add_argument("--emission", type=Path, action="append", default=[])
     a=parser.parse_args()
-    print(json.dumps(verify(a.out,a.checkpoint,a.bit),indent=2))
+    result = snapshot(a.out,a.checkpoint,a.emission) if a.snapshot else verify(a.out,a.checkpoint,a.bit,a.runtime_ram,a.unified_sram)
+    print(json.dumps(result,indent=2,sort_keys=True))

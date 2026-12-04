@@ -1,12 +1,16 @@
 package deadhorse.top
 
 /** Only consumes the validated JSON generated from soc.yaml. */
-class SocDescription(path: String) {
+class SocDescription(path: String, fpgaUnifiedSram: Boolean=false) {
   private val document = ujson.read(os.read(os.Path(path, os.pwd)))
   require(document("schema").num == 1)
   case class Region(name: String, base: BigInt, size: BigInt)
   val regions: Seq[Region] = document("regions").arr.toSeq.map { r =>
-    Region(r("name").str, BigInt(r("base").num.toLong), BigInt(r("size").num.toLong))
+    val region = Region(r("name").str, BigInt(r("base").num.toLong), BigInt(r("size").num.toLong))
+    if (fpgaUnifiedSram && region.name == "performance_sram") {
+      require(region.size == 16384)
+      region.copy(size = 32768)
+    } else region
   }
   require(regions.map(_.name).distinct.size == regions.size)
   def region(name: String): Region = regions.find(_.name == name).getOrElse(

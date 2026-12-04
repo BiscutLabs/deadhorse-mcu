@@ -139,4 +139,5 @@ class DeadhorseSoc(config: String,uartJson: String,romImage: String,
 /** Digital analog models replace only macros; production clock/reset logic stays. */
 class SocAnalogModelTest(config: String,uartJson: String,romImage: String,
     i1Config: Option[SocI1Config]=Some(SocProduction.config()))
-  extends DeadhorseSoc(config,uartJson,romImage,i1Config=i1Config,analogModels=true)
+  extends DeadhorseSoc(config,uartJson,romImage,banks=if(i1Config.exists(_.fpgaUnifiedSram)) 8 else 4,
+    i1Config=i1Config,analogModels=true)

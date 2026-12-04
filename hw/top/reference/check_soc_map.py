@@ -458,9 +458,17 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', type=Path, default=Path(__file__).with_name('soc.yaml'))
     p.add_argument('--output', type=Path, default=ROOT / 'build/t20/map')
+    p.add_argument('--fpga-unified-sram', action='store_true',
+                   help='emit the 32 KiB FPGA development map into a separate output directory')
     args = p.parse_args()
     data = validate(yaml.load(args.config.read_text(encoding='utf-8'), Loader=UniqueLoader))
     check_contract(data, (ROOT / 'docs/spec/soc.md').read_text(encoding='utf-8'))
+    if args.fpga_unified_sram:
+        check(args.output.resolve() != ROOT / 'build/t20/map', 'Use a separate FPGA map directory')
+        ram = next(r for r in data['regions'] if r['name'] == 'performance_sram')
+        check(ram['size'] == 16384, 'Unexpected production SRAM geometry')
+        ram['size'] = 32768
+        data['sram']['performance_sram'].update(banks=8, accessible_words=8192)
     emit(data, args.output)
     print(f'PASS provisional SoC map: {len(data["regions"])} regions; not RTL or pin-fit acceptance')
     print(f'Estimated simultaneous pin demand: {pin_usage(data)}; nominal capacities {data["pin_budget"]}')

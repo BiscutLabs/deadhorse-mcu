@@ -1,6 +1,7 @@
 """Prove the routed main reset owner cannot clock low inside an active reset epoch."""
 import argparse
 from collections import deque
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 ROOT = "core/soc/resetDomains/released_warmMain_r/"
@@ -45,6 +46,11 @@ def derive(rows):
     if leaves!=PORTS or first not in visited or AON not in visited:
         raise ValueError("Missing live-epoch source or unexpected topological bypass")
     regs=sorted(q for q in visited if q in registers and q not in leaves)
+    # The cone walk traverses register inputs to collect the complete state.
+    # During evaluation, current register outputs are already known. Order
+    # only combinational dependencies before generating the next-state logic.
+    ordered = list(TopologicalSorter({q: tables[q][2:] if q in tables else ()
+                                      for q in ordered}).static_order())
     names={q:"v"+str(i) for i,q in enumerate(ordered)}
     pure={q for q in visited if q in constants or q in leaves}
     for q in ordered:

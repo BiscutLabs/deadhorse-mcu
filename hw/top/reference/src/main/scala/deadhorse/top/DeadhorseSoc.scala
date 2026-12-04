@@ -27,7 +27,9 @@ class SocCoreAssembly(config: String, uartJson: String, romImage: String,
   val coreReady = IO(Output(Bool())); val coreSleeping = IO(Output(Bool()))
   val resetDomains=if(externalResetDomains) Some(IO(Input(new SocResetReleases))) else None
   val requestedWarm_n=IO(Output(Bool()))
-  val description = new SocDescription(config)
+  private val fpgaUnifiedSram = i1Config.exists(_.fpgaUnifiedSram)
+  require(!fpgaUnifiedSram || gateTarget != ClockGateTarget.Asic && banks == 8)
+  val description = new SocDescription(config, fpgaUnifiedSram)
   val i1 = i1Config.map(_=>IO(new SocI1Pins))
   val watchdogCoreReset=WireDefault(false.B);val watchdogWholeReset=WireDefault(false.B)
   val bootReleased=WireDefault(true.B)

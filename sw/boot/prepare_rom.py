@@ -6,7 +6,8 @@ def main():
  target=ROOT/'build/t36/rom';receipt=target/'result.json'
  if receipt.exists():
   old=json.loads(receipt.read_text())
-  if old.get('status')=='built' and all(pathlib.Path(n).is_file() and sha(pathlib.Path(n))==h for n,h in old['source_sha256'].items()) and all((target/n).is_file() and sha(target/n)==h for n,h in old['artifact_sha256'].items()):
+  production=old.get('main_sram_kib',16)==16 and old.get('negative_control') is None
+  if production and old.get('status')=='built' and all(pathlib.Path(n).is_file() and sha(pathlib.Path(n))==h for n,h in old['source_sha256'].items()) and all((target/n).is_file() and sha(target/n)==h for n,h in old['artifact_sha256'].items()):
    print('REUSED exact authenticated production ROM build');return
  build=ROOT/'build/t36/rom-builds'/str(time.time_ns())
  subprocess.run([sys.executable,ROOT/'sw/boot/build_rom.py','--output',build],cwd=ROOT,check=True)

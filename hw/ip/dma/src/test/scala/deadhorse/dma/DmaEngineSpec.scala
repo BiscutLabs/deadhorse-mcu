@@ -14,9 +14,9 @@ class DmaEngineSpec extends AnyFunSuite with ChiselSim {
   val ep=DmaStandalone.endpoints;val base=DmaStandalone.memoryBase
   def high(b: Bool)=b.peek().litToBoolean
   case class Beat(addr: BigInt,write: Boolean,value: BigInt,mask: Int,origin: Int)
-  class Model(d: DmaEngine,seed: Int=23) {
+  class Model(d: DmaEngine,seed: Int=23,memoryBytes: Int=16384) {
     val random=new scala.util.Random(seed)
-    val ram=Array.tabulate(16384)(i=>(i*73+19)&255)
+    val ram=Array.tabulate(memoryBytes)(i=>(i*73+19)&255)
     val tx=mutable.Map.empty[Int,Vector[Int]].withDefaultValue(Vector.empty)
     val rx=mutable.Map.empty[Int,mutable.Queue[Int]]
     val applied=mutable.ArrayBuffer.empty[BigInt];var shadow=BigInt(0);var period=BigInt(999)
@@ -106,6 +106,24 @@ class DmaEngineSpec extends AnyFunSuite with ChiselSim {
         assert(d.current(i).peek().litValue==base+v && d.remaining(i).peek().litValue==0)}
       // While all channels are ready, the first four retired transactions serve each once.
       assert(m.granted.take(4).map(_._2.addr).toSet==Set(base,ep.data(3),base+0x200,base+0x300))
+    }
+  }
+  test("unified FPGA DMA reads across 16 KiB, writes the last byte and rejects overruns") {
+    simulateRaw(new DmaEngine(ep,base,32768,formalChecks=true)) {d=>
+      val m=new Model(d,memoryBytes=32768);m.init()
+      m.word(0x4000,0x71ac8254)
+      val expectedTx=m.ram.slice(0x3ffe,0x4004).toVector
+      val expectedRam=m.ram.clone()
+      expectedRam(0x7fff)=0xcd
+      m.rx(3)=mutable.Queue(0xcd)
+      m.setup(0,0x3ffe,6,0);m.setup(1,0x7fff,1,3)
+      m.start(3);m.finish()
+      assert(m.events==3 && m.errors==0 && m.tx(0)==expectedTx)
+      assert(m.ram.sameElements(expectedRam))
+      for((address,count)<-Seq(0x7fff->2,0x8000->1)) {
+        m.setup(0,address,count,0);m.start(1)
+        d.rejected.expect(1.U);d.busy.expect(0.U)
+      }
     }
   }
   test("descriptor rejection, abort before/after offer, errors and reset") {

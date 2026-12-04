@@ -31,7 +31,7 @@ class SocLocalMemory(description: SocDescription, romImage: String,
   val peripheral = IO(Flipped(new LocalBus))
   val xip = if(xipEnabled) Some(IO(Flipped(new LocalBus))) else None
   val epochReady = IO(Output(Bool()))
-  val testPort=if(bistEnabled) Some(IO(Flipped(new SramPort(12)))) else None
+  val testPort=if(bistEnabled) Some(IO(Flipped(new SramPort(12 max log2Ceil(ramRegion.size / 4))))) else None
   val testOwn=if(bistEnabled) Some(IO(Input(Bool()))) else None
   val fpgaWritePermit = if (fpgaInhibit) Some(IO(Input(Bool()))) else None
   protected def returned(value: UInt): UInt = value

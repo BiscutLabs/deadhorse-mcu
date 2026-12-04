@@ -127,7 +127,7 @@ class SramSpec extends AnyFunSuite with ChiselSim {
               case "fall"=>value | (data(physical)&1)
               case _=>value
             }
-          } else read=Some(data(physical))
+          } else read=Some(if(fault=="last-word" && a==words-1) data(physical)^1 else data(physical))
           operations+=1
         }
         d.clk.step();read.foreach(v=>d.memory.result.poke(v.U));clocks+=1
@@ -136,10 +136,12 @@ class SramSpec extends AnyFunSuite with ChiselSim {
       assert(operations==10*words,"MARCH_COMPLETE_COVERAGE")
       d.result.failed.expect((fault!="none").B,"MARCH_FAULT_DETECTION")
       if(fault!="none") assert(d.result.observed.peek().litValue!=d.result.expected.peek().litValue)
+      if(fault=="last-word") d.result.address.expect((words-1).U)
       d.run.poke(false.B);d.clk.step();d.busy.expect(false.B);d.memory.enable.expect(false.B)
     }
   }
   for(words<-Seq(4096,512)) test(s"March covers every operation in the $words-word production memory") {march(words,"none")}
+  test("8192-word unified FPGA March covers both halves and identifies a high-address fault") {march(8192,"last-word")}
   for(fault<-Seq("stuck0","stuck1","rise","fall","alias")) test(s"March rejects $fault and records the observed mismatch") {march(16,fault)}
   test("independent operation oracle rejects premature completion") {
     val e=intercept[org.scalatest.exceptions.TestFailedException] {march(16,"none",early=true)}

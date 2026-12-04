@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+#include "layout.h"
 .section .text.start,"ax"
 .global _start
 .option norelax
@@ -8,7 +9,7 @@ _start:
   la t0, dh_fail
   csrw mtvec, t0
   # T41 warm reset flushes DMA/QSPI with the cores before ROM release.
-  li sp, 0x20004000
+  li sp, DH_MAIN_SRAM_END
   la t0, __bss_start
   la t1, __bss_end
 3:
@@ -27,5 +28,5 @@ dh_fail:
 dh_run_recovery:
   # Recovery never returns. Directory arguments point to static globals.
   # Discard the cold-boot call chain before servicing nested BUSY replies.
-  li sp, 0x20004000
+  li sp, DH_MAIN_SRAM_END
   tail dh_recovery_loop

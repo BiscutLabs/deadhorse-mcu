@@ -8,17 +8,30 @@
 #define SPI(offset) MMIO(DH_SOC_SPI_HOST_BASE, offset)
 #define DMA(offset) MMIO(DH_SOC_DMA_BASE, offset)
 #define MARK(label) __asm__ volatile (".globl " #label "\n" #label ": nop" ::: "memory")
-#ifdef BOARD_OBSERVE
-#include "bench/board_observer.h"
-#endif
 
 static state_t controller;
 static inputs_t input;
 static outputs_t outputs;
 static dh_dma_ring radio, gps;
 uint8_t radio_bytes[256], gps_bytes[256];
-volatile uint8_t imu_bytes[16] __attribute__((aligned(4)));
+volatile uint8_t imu_bytes[16] __attribute__((aligned(4)))
+#ifdef F01_UNIFIED_SRAM
+    __attribute__((section(".bench_rx")))
+#endif
+    ;
+#ifdef INTEGRATED_STARTUP
+extern void f01_start_sensor(state_t *);
+#define F01_QUEUE_RECORDER
+#endif
+#ifdef F01_QUEUE_RECORDER
+/* Eight queued pages and one DMA staging page. This diagnostic submits
+ * immediately; stalled-recorder queue policy is a separate workload. */
+static uint32_t log_pages[32][16];
+static union { uint8_t page[256]; uint8_t frame[64]; uint32_t words[16]; } log_staging;
+#define record log_staging.frame
+#else
 static uint8_t record[64];
+#endif
 
 static void uart(unsigned base, unsigned enable, unsigned increment) {
     MMIO(base, DH_UART_CONFIGURATION_OFFSET) = enable;
@@ -40,11 +53,16 @@ static int16_t sample(unsigned index) {
  * sample for the next control epoch; foreground copies it before calculating. */
 #include "timers_regs.h"
 #define TIMER(offset) MMIO(DH_SOC_GENERAL_TIMERS_BASE, offset)
+#ifndef FRAME_COUNT
 #define FRAME_COUNT 6
-#ifdef NUM_FLOAT
+#endif
+#if defined(NUM_FLOAT) || defined(FIXED_FALLBACK)
 #define CONTROL_DIV 2
 #else
 #define CONTROL_DIV 1
+#endif
+#ifdef BOARD_OBSERVE
+#include "bench/board_observer.h"
 #endif
 static volatile unsigned requests, records, readbacks;
 static volatile int16_t last_accel[3], last_gyro[3];
@@ -54,11 +72,31 @@ __attribute__((noreturn, noinline)) void f01_fault(void) {
     for (;;) {}
 }
 
+#ifdef INTEGRATED_STARTUP
+__attribute__((section(".text.before_vectors")))
+#endif
 static void drain_ring(dh_dma_ring *ring, volatile uint8_t *bytes) {
     unsigned available;
     if (!dh_dma_ring_available(ring, &available)) f01_fault();
     unsigned checksum = received_checksum;
-    for (unsigned i = 0; i < available; ++i) checksum += bytes[(ring->read + i) & 255];
+    unsigned offset = ring->read;
+    unsigned pending = available;
+    while (pending) {
+        unsigned span = ring->length - offset;
+        if (span > pending) span = pending;
+        volatile uint8_t *next = bytes + offset;
+        volatile uint8_t *end = next + span;
+        while (end - next >= 4) {
+            checksum += next[0];
+            checksum += next[1];
+            checksum += next[2];
+            checksum += next[3];
+            next += 4;
+        }
+        while (next != end) checksum += *next++;
+        pending -= span;
+        offset = 0;
+    }
     received_checksum = checksum;
     if (!dh_dma_ring_advance(ring, available)) f01_fault();
 }
@@ -87,7 +125,27 @@ __attribute__((interrupt("machine"), aligned(4))) void timer_irq(void) {
     if (events == 2 && records == requests && records < FRAME_COUNT * CONTROL_DIV) {
         if (DMA(DH_DMA_BUSY_OFFSET) & 4) f01_fault();
         unsigned frame = records;
+#ifdef BOARD_STREAM
+        fill_record(frame);
+#elif defined(INTEGRATED_STARTUP)
+        /* Two 16-bit lanes generate the four consecutive UART bytes in a
+         * word. Mask each lane before packing so byte wrap cannot carry. */
+        unsigned even = (frame & 255u) * 0x10001u + (6u << 16);
+        for (unsigned i = 0; i < 16; ++i) {
+            unsigned odd = even + 0x30003u;
+            log_staging.words[i] = (even & 0xff00ffu) | ((odd & 0xff00ffu) << 8);
+            even += 0xc000cu;
+        }
+#else
         for (unsigned i = 0; i < sizeof record; ++i) record[i] = frame + 3 * i;
+#endif
+#ifdef F01_QUEUE_RECORDER
+        uint32_t *queued = log_pages[frame % 32];
+        #pragma GCC unroll 4
+        for (unsigned i = 0; i < 16; ++i) queued[i] = log_staging.words[i];
+        __asm__ volatile ("fence w,o" ::: "memory");
+        DMA(DH_DMA_ADDRESS2_OFFSET) = (uintptr_t)queued;
+#endif
 #ifdef STARVE_RECORDER
         if (frame != 1)
 #endif
@@ -118,7 +176,11 @@ __attribute__((interrupt("machine"), aligned(4))) void timer_irq(void) {
 #ifdef BOARD_OBSERVE
         while (DMA(DH_DMA_BUSY_OFFSET) & 8) {}
         dh_ring_acquire();
+#ifdef BOARD_STREAM
+        observe_transfer(requests, ticks()-start);
+#else
         latency[requests]=ticks()-start;
+#endif
         if ((DMA(DH_DMA_EVENTS_OFFSET) & 0x8888u) != 8 ||
             DMA(DH_DMA_REMAINING3_OFFSET) != 0 ||
             DMA(DH_DMA_CURRENT3_OFFSET) != (uintptr_t)imu_bytes + sizeof imu_bytes ||
@@ -134,10 +196,19 @@ __attribute__((interrupt("machine"), aligned(4))) void timer_irq(void) {
 }
 
 void measure(void) {
+#ifdef INTEGRATED_STARTUP
+    f01_start_sensor(&controller);
+#endif
     uart(DH_SOC_UART0_BASE, DH_UART_CONFIGURATION_TX_ENABLE_MASK | DH_UART_CONFIGURATION_RX_ENABLE_MASK, 7550);
 #ifdef BOARD_OBSERVE
     /* FMC RX pins have no peers. Leave both receivers disabled on the bare board. */
     await_bench();
+#ifdef F01_RUNTIME_RAM
+    if (!check_runtime_bank(nonce)) f01_fault();
+#endif
+#ifdef BOARD_STREAM
+    prepare_record();
+#endif
 #else
     uart(DH_SOC_UART1_BASE, DH_UART_CONFIGURATION_RX_ENABLE_MASK, 3441);
     uart(DH_SOC_UART2_BASE, DH_UART_CONFIGURATION_RX_ENABLE_MASK, 944);
@@ -148,13 +219,18 @@ void measure(void) {
     SPI(DH_SPI_HOST_DIVIDER_OFFSET) = 3;
     SPI(DH_SPI_HOST_LENGTH_OFFSET) = sizeof imu_bytes;
     SPI(DH_SPI_HOST_COMMAND_OFFSET) = DH_SPI_HOST_COMMAND_APPLY_MASK;
+#ifdef F01_UNIFIED_SRAM
+    check_unified_sram();
+#endif
     descriptor(2, (uintptr_t)record, sizeof record, 0);
 #ifndef PER_REQUEST_DESCRIPTOR
     /* Dedicated channel, invariant across reads. START reloads this descriptor.
      * This is a separate startup experiment; the per-request case times all three writes. */
     descriptor(3, (uintptr_t)imu_bytes, sizeof imu_bytes, 7);
 #endif
+#ifndef INTEGRATED_STARTUP
     ctrl_init(&controller);
+#endif
     input.att_cmd[0] = Q(1);
     last_accel[2] = 2048;
     input.thrust = N(0.45);
@@ -197,7 +273,11 @@ void measure(void) {
 #ifdef BOARD_OBSERVE
             /* Repeatable known input, independent of the unconnected JB MISO. */
             input.accel[axis] = axis==2 ? 2048 : 0;
+#ifdef BOARD_STREAM
+            input.gyro[axis] = 8*(int)(frame % 6) - 15*(int)axis;
+#else
             input.gyro[axis] = 8*(int)frame - 15*(int)axis;
+#endif
 #else
             input.accel[axis] = last_accel[axis];
             input.gyro[axis] = last_gyro[axis];
@@ -210,9 +290,19 @@ void measure(void) {
         control_step(&input, &controller, &outputs);
         MARK(f01_control_end);
 #ifdef BOARD_OBSERVE
+#ifdef BOARD_STREAM
+        observe_control(frame, ticks()-control_started);
+#else
         control_elapsed[frame]=ticks()-control_started;
+#endif
         for(unsigned i=0;i<3;++i) digest=digest*31+outputs.motor[i];
         for(unsigned i=0;i<6;++i) digest=digest*31+outputs.servo[i];
+#ifdef BOARD_STREAM
+        published_digest=digest;
+#ifdef F01_RUNTIME_RAM
+        history[frame % HISTORY_WORDS] = digest;
+#endif
+#endif
 #endif
 #ifdef HYBRID
         static float filtered_z;
@@ -221,16 +311,46 @@ void measure(void) {
             input.thrust = N(0.45) + (int)filtered_z;
         }
 #endif
-#ifdef BOARD_OBSERVE
-        unsigned elapsed=ticks()-first_epoch-(frame+1)*8000;
-        if (elapsed>max_frame_cycles) max_frame_cycles=elapsed;
-#else
+#ifndef BOARD_OBSERVE
+#ifndef STARVE_RADIO
         drain_ring(&radio, radio_bytes);
+#endif
         drain_ring(&gps, gps_bytes);
+#endif
+#ifdef RESERVE_SLOW_WORK
+        /* Plan 17 reserves 300 + 120 + 130 + 100 cycles/ms for navigation,
+         * mode supervision, telemetry and housekeeping. Exercise a coincident
+         * release while these jobs are still stand-ins. Interrupts stay on. */
+        MARK(f01_slow_begin);
+        unsigned previous, charged = 0;
+        __asm__ volatile ("csrr %0,mcycle" : "=r"(previous));
+        do {
+            unsigned now;
+            __asm__ volatile ("csrr %0,mcycle" : "=r"(now));
+            unsigned elapsed = now - previous;
+            /* A preemption spans multiple polls. Ignore the interrupted
+             * interval; the RTL peer independently subtracts ISR residence. */
+            if (elapsed < 32) charged += elapsed;
+            previous = now;
+        } while (charged < 650u * CONTROL_DIV);
+        MARK(f01_slow_end);
+#endif
+#ifdef BOARD_OBSERVE
+        unsigned elapsed=ticks()-first_epoch-expected*8000;
+        if (elapsed>max_frame_cycles) max_frame_cycles=elapsed;
 #endif
         MARK(f01_frame_done);
     }
+#ifdef INTEGRATED_STARTUP
+    while (requests < FRAME_COUNT * CONTROL_DIV) {}
+    while (DMA(DH_DMA_BUSY_OFFSET) & 12) {
+        /* The final 1 kHz sample can outlive a 500 Hz foreground job. Leave
+         * the peripheral bus available to DMA between shutdown polls. */
+        for (unsigned wait = 0; wait < 32; ++wait) __asm__ volatile ("nop");
+    }
+#else
     while (requests < FRAME_COUNT * CONTROL_DIV || (DMA(DH_DMA_BUSY_OFFSET) & 12)) {}
+#endif
     __asm__ volatile ("csrci mstatus, 8" ::: "memory");
     read_sample();
     if (readbacks != requests) f01_fault();

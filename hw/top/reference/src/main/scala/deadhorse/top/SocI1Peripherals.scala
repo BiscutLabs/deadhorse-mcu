@@ -44,7 +44,8 @@ class SocI1Peripherals(description: SocDescription, config: SocI1Config,
   val performanceDebugMode=IO(Input(Bool()));val performanceReset_n=IO(Input(Bool()))
   val performanceHalt=IO(Output(Bool()));val performanceDebugGrant=IO(Output(Bool()));val performanceDebugFetch=IO(Output(Bool()))
   val debugReset=IO(Output(Bool()))
-  val sramTest=IO(new SramPort(12));val sramOwn=IO(Output(Bool()));val sramReset_n=IO(Input(Bool()))
+  private val mainWords = (description.region("performance_sram").size / 4).toInt
+  val sramTest=IO(new SramPort(12 max log2Ceil(mainWords)));val sramOwn=IO(Output(Bool()));val sramReset_n=IO(Input(Bool()))
   val supervision=config.watchdog.map(_=>IO(Output(new Bundle {
     val performanceReset=Bool();val wholeReset=Bool();val warning=Bool()
   })))
@@ -69,8 +70,9 @@ class SocI1Peripherals(description: SocDescription, config: SocI1Config,
   def release(clock: Clock, raw: Bool): Bool = {
     val r=Module(new ResetRelease);r.clk:=clock;r.reset_n:=raw;r.released
   }
-  val debugger=Module(new Debug(description.region("retained_sram").base,description.region("retained_sram").size,Some(config.sram),qualifiedResets=true))
-  val bist=Module(new SramBist(aonWords=(description.region("retained_sram").size/4).toInt,qualifiedResets=true,sharedPinFence=true))
+  val debugger=Module(new Debug(description.region("retained_sram").base,description.region("retained_sram").size,Some(config.sram),qualifiedResets=true,
+    mainAddressBits=12 max log2Ceil(mainWords)))
+  val bist=Module(new SramBist(mainWords=mainWords,aonWords=(description.region("retained_sram").size/4).toInt,qualifiedResets=true,sharedPinFence=true))
   bist.cold_n:=coldReset_n
   bist.clk:=mainClock;bist.aonClock:=pins.aonClock;bist.epoch_n:=coldReset_n && warmReset_n
   bist.mainReset_n:=sramReset_n

@@ -6,7 +6,7 @@ import deadhorse.sram._
 
 /** POR-owned transport/module. Target service resets never reset the DM. */
 class Debug(retainedBase: BigInt=0x30000000L, retainedSize: BigInt=3072,
-    bistJson: Option[String]=None,qualifiedResets: Boolean=false) extends RawModule {
+    bistJson: Option[String]=None,qualifiedResets: Boolean=false, mainAddressBits: Int=12) extends RawModule {
   val clk=IO(Input(Clock()));val tck=IO(Input(Clock()));val por_n=IO(Input(Bool()))
   val tms=IO(Input(Bool()));val tdi=IO(Input(Bool()));val tdo=IO(Output(Bool()));val tdoEnable=IO(Output(Bool()))
   val hartReset=IO(Input(UInt(2.W)));val unavailable=IO(Input(UInt(2.W)));val hartMode=IO(Input(UInt(2.W)))
@@ -17,7 +17,7 @@ class Debug(retainedBase: BigInt=0x30000000L, retainedSize: BigInt=3072,
   val bist=bistJson.map(_=>IO(new Bundle {
     val epoch_n=Input(Bool());val start=Output(Bool());val keyed=Output(Bool())
     val busy=Input(Bool());val done=Input(Bool());val failed=Input(Bool());val rejected=Input(Bool())
-    val resetAck=Input(Bool());val failAddress=Input(UInt(32.W));val result=Input(new MarchResult)
+    val resetAck=Input(Bool());val failAddress=Input(UInt(32.W));val result=Input(new MarchResult(mainAddressBits))
   }))
   val domainReset=if(qualifiedResets) Some(IO(Input(new Bundle {val main=Bool();val scan=Bool()}))) else None
   def localRelease(clock: Clock,provided: Option[Bool]): Bool=provided.getOrElse {
@@ -48,7 +48,7 @@ class Debug(retainedBase: BigInt=0x30000000L, retainedSize: BigInt=3072,
       transport.response.valid:=dm.io.dmi_resp_valid_o;transport.response.bits:=dm.io.dmi_resp_o
       dm.io.dmi_resp_ready_i:=transport.response.ready
     case Some(json) =>
-      val custom=Module(new SramDmi(json));custom.clk:=clk
+      val custom=Module(new SramDmi(json,mainAddressBits));custom.clk:=clk
       custom.reset_n:=mainUp;custom.clear:= !transport.coreUp;custom.epoch_n:=bist.get.epoch_n
       bist.get.start:=custom.start;bist.get.keyed:=custom.keyed
       custom.busy:=bist.get.busy;custom.done:=bist.get.done;custom.failed:=bist.get.failed
