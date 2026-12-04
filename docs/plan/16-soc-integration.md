@@ -44,6 +44,15 @@ pass automated checks against the same written digital interface contract.
 FPGA-only debug instrumentation may observe existing signals. It must have no
 path back into functional logic and must preserve functional cycle timing.
 
+**Applications are independently replaceable.** The immutable performance
+ROM implements the boot and recovery ABI. Application and lite-core programs
+are supplied in flash bundles. Building the production chip or the standard
+FPGA image requires no application binary, application hash or flight profile.
+The Nexys bench may emulate the external boot flash outside the chip boundary.
+Changing application bytes uses the upload interface and an MCU reset. A
+release test boots different applications on one hardware configuration and
+compares their peripheral outputs. [Boot contract](../spec/boot-rom-proposal.md)
+
 `DeadhorseSoc` contains every built production feature. `SocProduction` and
 `hw/top/reference/soc.yaml` are the single production configuration and map.
 No new opt-in profiles. Small named test configurations (minimal I0 boot,

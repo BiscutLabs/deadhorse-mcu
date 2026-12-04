@@ -1,6 +1,6 @@
 # Status
 
-Single progress tracker. Last updated: 2026-12-03
+Single progress tracker. Last updated: 2026-12-04
 States: `[ ]` not started, `[~]` in progress, `[!]` blocked, `[x]` complete,
 `[-]` withdrawn.
 Decision checks record the user's approvals, not implementation completion.
@@ -149,12 +149,12 @@ Details: [10-decisions-and-risks.md](10-decisions-and-risks.md).
 | --- | --- | --- | --- | --- |
 | [x] | FWPLAN | [Stallion flight firmware plan and hand-off briefs](17-flight-firmware.md) | Codex | [Report](tasks/reports/FWPLAN.md). FW9 and FW10 approved. Fast CI passed its active checks; see the report for deferrals. |
 | [~] | F01 | [Prove firmware timing, RAM and recorder throughput](tasks/F01-resource-proof.md) | Codex | The unified 32 KiB FPGA verified 600,000 fixed-point releases at 1 kHz and the SPI transfer deadline. Fixed and hybrid met 1 kHz in RTL with modeled slow services. Hard float missed 500 Hz. FW2/Q16, protocol parsing, actuator timing and integrated reset remain open. [Measurements](tasks/reports/F01.md) |
-| [ ] | F02 | [Build the independent Stallion model and replay suite](tasks/F02-plant-replay.md) | — | Unassigned |
+| [~] | F02 | [Build the independent Stallion model and replay suite](tasks/F02-plant-replay.md) | Codex | [Gazebo model, visual transition and real-time receiver-loss case checked](tasks/reports/F02.md). Wider replay inventory and measured airframe validation remain open |
 | [ ] | F03 | [Integrate scheduled I/O on the production HAL](tasks/F03-runtime-drivers.md) | — | Unassigned |
 | [ ] | F04 | [Qualify estimation, control and nine outputs](tasks/F04-estimation-control.md) | — | Unassigned |
 | [ ] | F05 | [Qualify failsafes, calibration and recovery](tasks/F05-safety-config-storage.md) | — | Unassigned |
 | [ ] | F06 | [Qualify ground-only dormant and wake](tasks/F06-dormant-watcher.md) | — | Unassigned |
-| [ ] | F07 | [Verify flight behavior on FPGA with simulated inputs](tasks/F07-fpga-hil.md) | — | Unassigned |
+| [~] | F07 | [Verify flight behavior on FPGA with simulated inputs](tasks/F07-fpga-hil.md) | Codex | [Stepped hover, 500 Hz radio commands, takeoff and receiver loss verified on Nexys](tasks/reports/F07.md). Broader flight scenarios remain open |
 | [ ] | F08 | [Qualify silicon and expand the flight envelope](tasks/F08-silicon-flight.md) | — | Unassigned |
 
 Approved and open application decisions are in the [flight decision table](17-flight-firmware.md#decisions-for-the-user). Q16 remains open.
@@ -336,6 +336,14 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-12-04: F07 deployed an FPGA configuration with empty application flash and booted four independently packaged standalone programs over J13. Both the short and fully initialized 30 KiB pairs produced their distinct nine-pin timer signatures across A/B/A replacements. One JTAG configuration served all six boots. [Physical results](tasks/reports/F07.md)
+- 2026-12-03: F07 is separating the delivered FPGA configuration from replaceable application bytes. The user requires independently built firmware to load without rerouting hardware. The physical check uses two standalone timer programs and observes their output at the MCU boundary.
+
+- 2026-12-03: The user selected Gazebo for FW6. F02/F07 started the visual plant and external sensor/PWM bench connection.
+- 2026-12-03: Gazebo completed the visual transition and recovered hover. The user selected stepped HIL, exact-image benchmarking, real-time HIL with modeled CRSF, then Xbox pilot input, in that order.
+- 2026-12-03: F07 qualified the 32 KiB board image and completed the physical two-cable Gazebo campaign. All 54,000 pin widths matched native replay. Opposite hover impulses recovered, the crossed motors failed recovery and stale IMU input disabled all nine outputs. See the F07 report for measurements.
+- 2026-12-03: F07 benchmarked the stepped firmware and ran the timer-driven image against Gazebo at wall-clock speed. The final scripted physical run captured 5,005 consecutive IMU reads and 452 CRSF frames. The model climbed 2.32 m and responded in both directions on all three axes. Receiver loss disabled all nine outputs in 106.221 ms.
 
 - 2026-12-03: Under FW14, the Nexys Video now runs one 32 KiB main SRAM for code, data and DMA. Both images passed routed qualification. The physical board passed ROM staging readback, the 16 KiB boundary probes, and 600,000 fixed-point releases at 1 kHz with simulated inputs. Worst frame and SPI transfer measured 7,287 and 1,167 cycles. The fixed-point link with candidate navigation state leaves 13,936 B after reserves. The production 16 KiB ASIC emission matched the release byte for byte. [F01 report](tasks/reports/F01.md)
 

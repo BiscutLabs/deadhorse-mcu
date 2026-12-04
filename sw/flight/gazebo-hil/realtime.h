@@ -1,0 +1,215 @@
+/* Real-time bench profile. Included only in the timer/CRSF application. */
+#include "dma_ring.h"
+#include "uart_regs.h"
+#include <stddef.h>
+
+#define UART1(off) REG(DH_SOC_UART1_BASE, off)
+enum { RC_LOW=172, RC_MID=992, RC_HIGH=1811, TICK_US=2000, RC_LOST_US=100000,
+       IMU_LOST_US=6000, WRAP8=1u<<8, HALF10=1u<<10, TICKS=WRAP8|HALF10 };
+
+static const uint8_t crc_table[256]={
+#include "crsf_crc.inc"
+};
+#ifndef GAZEBO_NATIVE_RT
+static dh_dma_ring radio;
+static volatile uint8_t radio_bytes[256] __attribute__((aligned(4)));
+#endif
+static uint8_t packet[62], phase, length, used, checksum;
+static uint16_t stick[5];
+#ifdef GAZEBO_NATIVE_RT
+static uint32_t rc_stamp, imu_stamp;
+#else
+static uint32_t rc_stamp, imu_stamp, drain_stamp;
+#endif
+static unsigned rc_valid, low_seen, arm_edge, armed, cut;
+static qf heading_w, heading_z;
+static volatile uint32_t released, running_job, expected_event, timer_fault;
+volatile uint32_t rt_releases, rt_updates, rt_misses, rt_bad_crc, rt_peak_rx;
+
+static void receiver_packet(void) {
+    if (packet[0]==0x14 && length>=12 && !packet[3]) { cut=1; low_seen=arm_edge=0; return; }
+    if (packet[0]!=0x16 || length<24) return;
+    for (unsigned ch=0; ch<5; ++ch) {
+        unsigned bit=11*ch, off=1+bit/8;
+        unsigned v=packet[off]|((unsigned)packet[off+1]<<8)|((unsigned)packet[off+2]<<16);
+        stick[ch]=(v>>(bit%8))&2047;
+    }
+    rc_stamp=now(); rc_valid=1;
+    if (stick[4]<600) {
+        if (armed) cut=1;
+        low_seen=stick[2]<=240; arm_edge=0;
+    } else if (stick[4]>1400 && low_seen && stick[2]<=240) {
+        arm_edge=1; low_seen=0;
+    } else if (stick[2]>240) {
+        low_seen=arm_edge=0;
+    }
+}
+
+static void receiver_byte(uint8_t b) {
+    if (phase==0) { phase=b==0xc8; return; }
+    if (phase==1) {
+        if (b<2 || b>62) { phase=b==0xc8; return; }
+        length=b; used=checksum=0; phase=2; return;
+    }
+    if (used+1u<length) {
+        packet[used++]=b; checksum=crc_table[checksum^b]; return;
+    }
+    if (checksum==b) receiver_packet(); else ++rt_bad_crc;
+    phase=0;
+}
+
+static void receive_radio(void) {
+#ifdef GAZEBO_NATIVE_RT
+    for (unsigned n=0;n<native_rx_count;++n) receiver_byte(native_rx[n]);
+#else
+    uint32_t available, stamp=now();
+    uint32_t errors=UART1(DH_UART_EVENTS_OFFSET)&(DH_UART_EVENTS_FRAMING_ERROR_MASK |
+                                                  DH_UART_EVENTS_RX_OVERFLOW_MASK);
+    if (!dh_dma_ring_available(&radio,&available)) hil_stop();
+    if (stamp-drain_stamp>5500 || errors || available>96) {
+        /* At full 420 kbaud the 256-byte ring laps in 6.095 ms. */
+        cut=1; rc_valid=arm_edge=low_seen=phase=0;
+        if (errors) UART1(DH_UART_EVENTS_OFFSET)=errors;
+        if (!dh_dma_ring_advance(&radio,available)) hil_stop();
+    } else {
+        if (available>rt_peak_rx) rt_peak_rx=available;
+        for (unsigned n=0;n<available;++n) receiver_byte(radio_bytes[(radio.read+n)&255]);
+        if (available && !dh_dma_ring_advance(&radio,available)) hil_stop();
+    }
+    drain_stamp=stamp;
+#endif
+}
+
+#ifndef GAZEBO_NATIVE_RT
+__attribute__((interrupt("machine"), aligned(4))) void rt_timer_irq(void) {
+    uint32_t events=TIMER(DH_TIMERS_EVENTS_OFFSET)&TICKS;
+    TIMER(DH_TIMERS_EVENTS_OFFSET)=events;
+    if (events!=expected_event || running_job || released) {
+        ++rt_misses; timer_fault=1;
+        TIMER(DH_TIMERS_TIMER_RUN_OFFSET)=0;
+        TIMER(DH_TIMERS_IRQ_ENABLE_OFFSET)=0;
+    } else {
+        expected_event=events^TICKS; ++rt_releases; released=1;
+    }
+}
+#endif
+
+static void disarm(void) {
+#ifndef GAZEBO_NATIVE_RT
+    __asm__ volatile("csrci mstatus,8" ::: "memory");
+#endif
+    TIMER(DH_TIMERS_TIMER_RUN_OFFSET)=0;
+    TIMER(DH_TIMERS_IRQ_ENABLE_OFFSET)=0;
+    TIMER(DH_TIMERS_EVENTS_OFFSET)=TICKS;
+    armed=rc_valid=arm_edge=low_seen=cut=0;
+    released=running_job=timer_fault=0;
+}
+
+static void pilot_command(void) {
+    num x=CLAMP(((int)stick[0]-RC_MID)*80,-65536,65536);
+    num y=CLAMP(((int)stick[1]-RC_MID)*80,-65536,65536);
+    num z=CLAMP(((int)stick[3]-RC_MID)*80,-65536,65536);
+    /* About 17 degrees roll/pitch at full stick. Integrate the yaw setpoint
+     * at one radian/s at full stick, retaining heading on release. */
+    qf qx=NTOQ(MUL(x,N(0.15))), qy=NTOQ(MUL(y,N(0.15)));
+    qf qw=Q(1)-HALFQ(QMUL(qx,qx)+QMUL(qy,qy));
+    qf step=MULNQ(z,controller.p.half_dt);
+    qf nw=heading_w-QMUL(heading_z,step), nz=heading_z+QMUL(heading_w,step);
+    qf norm=Q(1.5)-HALFQ(QMUL(nw,nw)+QMUL(nz,nz));
+    heading_w=QMUL(nw,norm); heading_z=QMUL(nz,norm);
+    input.att_cmd[0]=QMUL(heading_w,qw);
+    input.att_cmd[1]=QMUL(heading_w,qx)-QMUL(heading_z,qy);
+    input.att_cmd[2]=QMUL(heading_w,qy)+QMUL(heading_z,qx);
+    input.att_cmd[3]=QMUL(heading_z,qw);
+    input.rate_ff[2]=z;
+    int throttle=CLAMP((int)stick[2]-RC_LOW,0,RC_HIGH-RC_LOW);
+    input.thrust=(throttle*N(0.980665))/820;
+}
+
+static int acquire(void) {
+    read_registers(BMI_STATUS,3);
+    if ((received[2]&FRESH_AG)!=FRESH_AG) return 0;
+    read_registers(BMI_DATA,BURST_BYTES);
+    for (unsigned i=0;i<3;++i) {
+        input.accel[i]=axis(2+2*i); input.gyro[i]=axis(8+2*i);
+    }
+    imu_stamp=now();
+    return 1;
+}
+
+static void update_actuators(void) {
+    outputs_t out;
+    pilot_command();
+    control_step(&input,&controller,&out);
+    if (stick[2]<=240) for (unsigned i=0;i<3;++i) out.motor[i]=48;
+    publish(&out);
+    ++rt_updates;
+}
+
+static void arm(void) {
+    /* Disarmed fixture starts level. A new arm clears old PID and heading history. */
+    uint8_t *state=(uint8_t *)&controller;
+    for (size_t i=offsetof(state_t,notch);i<sizeof(controller);++i) state[i]=0;
+    controller.q[0]=heading_w=Q(1); heading_z=0;
+    update_actuators();
+    TIMER(DH_TIMERS_COMPARE10_OFFSET)=2000;
+    TIMER(DH_TIMERS_APPLY_OFFSET)=HALF10;
+    TIMER(DH_TIMERS_EVENTS_OFFSET)=TICKS;
+    TIMER(DH_TIMERS_IRQ_ENABLE_OFFSET)=TICKS;
+    expected_event=HALF10; released=running_job=timer_fault=0;
+    armed=1; arm_edge=low_seen=0;
+    TIMER(DH_TIMERS_TIMER_RUN_OFFSET)=7;
+#ifndef GAZEBO_NATIVE_RT
+    __asm__ volatile("csrw mie,%0\ncsrsi mstatus,8" :: "r"(1u<<(16+DH_SOC_TIMER2_FAST_IRQ)) : "memory");
+#endif
+}
+
+static void rt_run(void) {
+    controller.p.half_dt=Q(0.001);
+    controller.p.mah_ki_dt=N(0.3*0.002);
+    controller.p.accel_alpha=N(1-(1-.1115)*(1-.1115));
+    for (unsigned i=0;i<3;++i) {
+        pid_params_t *p=&controller.p.hov[i];
+        p->ki_dt=N(.25*.002); p->kd_dt=i==2 ? 0 : N(.002/.002); p->d_alpha=N(.36);
+        p=&controller.p.fw[i]; p->ki_dt=N(.15*.002); p->kd_dt=N(.001/.002); p->d_alpha=N(.36);
+    }
+    /* At model hover one active front hinge gives about 2.19 rad/s² per
+     * normalized yaw command. Target ~7.7/s yaw-rate feedback at small tilt. */
+    controller.p.hov[2].kp=N(3.5);
+#ifndef GAZEBO_NATIVE_RT
+    TIMER(DH_TIMERS_CHANNEL_MODE10_OFFSET)=2; /* compare IRQ, output disabled */
+    UART1(DH_UART_CONFIGURATION_OFFSET)=DH_UART_CONFIGURATION_RX_ENABLE_MASK;
+    UART1(DH_UART_BAUD_OFFSET)=3441; /* existing 420 kbaud 8 MHz profile */
+    UART1(DH_UART_COMMAND_OFFSET)=DH_UART_COMMAND_APPLY_MASK;
+    if (!dh_dma_ring_start(&radio,0,1,(uintptr_t)radio_bytes,sizeof(radio_bytes))) hil_stop();
+    drain_stamp=now();
+#endif
+    for (;;) {
+#ifdef GAZEBO_NATIVE_RT
+        native_next();
+        if (armed) released=1;
+#endif
+        if (armed && !released && !timer_fault) continue;
+        if (armed) {
+#ifndef GAZEBO_NATIVE_RT
+            __asm__ volatile("csrci mstatus,8" ::: "memory");
+#endif
+            running_job=1; released=0;
+#ifndef GAZEBO_NATIVE_RT
+            __asm__ volatile("csrsi mstatus,8" ::: "memory");
+#endif
+        }
+        receive_radio();
+        if (timer_fault || cut || (rc_valid && now()-rc_stamp>=RC_LOST_US)) {
+            disarm(); continue;
+        }
+        int fresh=acquire();
+        if (armed) {
+            if (now()-imu_stamp>=IMU_LOST_US) disarm();
+            else if (fresh) update_actuators();
+        } else if (fresh && arm_edge && rc_valid && stick[4]>1400 && stick[2]<=240) {
+            arm();
+        }
+        running_job=0;
+    }
+}

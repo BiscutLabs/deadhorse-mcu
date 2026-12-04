@@ -100,7 +100,9 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(checkpoint, build_report, out, main_sram_kib=16):
+def run(checkpoint, build_report, out, main_sram_kib=16, gazebo_crsf=False, gazebo_reloadable=False):
+    if gazebo_reloadable and (not gazebo_crsf or main_sram_kib!=32):
+        raise ValueError("Reloadable qualification requires the 32 KiB streaming fixture")
     out.relative_to(ROOT / "build")
     out.mkdir(parents=True, exist_ok=False)
     vivado = shutil.which("vivado")
@@ -141,7 +143,19 @@ def run(checkpoint, build_report, out, main_sram_kib=16):
                      "--main-sram-kib", str(main_sram_kib)], "sram.log")
             return sram_rows((out / "write-enables.txt").read_text().splitlines(), actual, main_sram_kib)
         command([sys.executable, HERE / name / "run.py", checkpoint, out / name], name + ".log")
-        return {tuple(row) for row in json.loads((out / name / "covered.json").read_text())}
+        found = {tuple(row) for row in json.loads((out / name / "covered.json").read_text())}
+        if name == "interfaces" and gazebo_crsf:
+            command([sys.executable, ROOT / "dv/flight/gazebo/stream_wake.py", checkpoint, out / "crsf-wake"], "crsf-wake.log")
+            found.update(tuple(r) for r in json.loads((out / "crsf-wake/covered.json").read_text()))
+        if name == "interfaces" and gazebo_reloadable:
+            command([sys.executable, ROOT / "dv/flight/gazebo/reload_reset.py", checkpoint, out / "reload-reset"], "reload-reset.log")
+            # The exact loader assertion, release and metastability aperture are
+            # timed on this same routed image, in addition to the physical button.
+            loader_row = ("mmcm48","por","CDC-7","gazebo_hil/extraEvent_imageLoader/held_reg/C","button[1].captured_reg/PRE")
+            if loader_row not in actual:
+                raise ValueError("Missing expected physical loader-to-brownout CDC row")
+            found.add(loader_row)
+        return found
 
     covered, errors = {}, {}
     names = ["sram", "por", "interfaces", "control", "roots"]
@@ -158,6 +172,8 @@ def run(checkpoint, build_report, out, main_sram_kib=16):
     missing = sorted(actual - set().union(*covered.values()))
     report = {"checkpoint_sha256": before, "main_sram_kib": main_sram_kib, "counts": {k: len(v) for k, v in covered.items()},
               "errors": errors, "unwaived": missing}
+    if gazebo_reloadable:
+        report["required_fixture_release"]="gazebo-reloadable-bmi270-crsf-pwm9"
     (out / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     if missing or errors or digest(checkpoint) != before:
         raise ValueError(f"Routed signoff incomplete: {len(missing)} unwaived rows; see {out / 'result.json'}")
@@ -170,5 +186,7 @@ if __name__ == "__main__":
     parser.add_argument("report", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--main-sram-kib", type=int, choices=(16, 32), default=16)
+    parser.add_argument("--gazebo-crsf", action="store_true")
+    parser.add_argument("--gazebo-reloadable", action="store_true")
     args = parser.parse_args()
-    run(args.checkpoint.resolve(strict=True), args.report.resolve(strict=True), args.output.resolve(), args.main_sram_kib)
+    run(args.checkpoint.resolve(strict=True), args.report.resolve(strict=True), args.output.resolve(), args.main_sram_kib, args.gazebo_crsf,args.gazebo_reloadable)

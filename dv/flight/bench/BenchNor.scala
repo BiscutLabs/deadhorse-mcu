@@ -6,7 +6,7 @@ import chisel3.util.experimental.loadMemoryFromFileInline
 import _root_.circt.stage.ChiselStage
 
 /** Read-only SPI peripheral outside the FPGA chip boundary. */
-class BenchNor extends RawModule {
+class BenchNor(reloadable: Boolean = false) extends RawModule {
   val clk = IO(Input(Clock()))
   val cs = IO(Input(Bool()))
   val csDisabled = IO(Input(Bool()))
@@ -14,6 +14,14 @@ class BenchNor extends RawModule {
   val mosi = IO(Input(Bool()))
   val externalDq1 = IO(Input(Bool()))
   val miso = IO(Output(Bool()))
+  // A second raw-clock BRAM port belongs to the external bench only.
+  // SPI words use wire byte order (first byte in bits 31:24).
+  val host = if (reloadable) Some(IO(new Bundle {
+    val address = Input(UInt(14.W))
+    val write = Input(Bool())
+    val data = Input(UInt(32.W))
+    val read = Output(UInt(32.W))
+  })) else None
   val idle = cs || csDisabled
   withClockAndReset(clk, idle) {
     val previous = RegNext(sclk, false.B)
@@ -24,7 +32,10 @@ class BenchNor extends RawModule {
       when(bits < 64.U) { bits := bits + 1.U }
     }
     val rom = SyncReadMem(16384, UInt(32.W))
-    loadMemoryFromFileInline(rom, "bench-nor.hex")
+    host match {
+      case Some(port) => port.read := rom.readWrite(port.address, port.data, true.B, port.write)
+      case None => loadMemoryFromFileInline(rom, "bench-nor.hex")
+    }
     val word = rom.read(header(15,2))
     val read = header(31,24) === 3.U && header(23,16) === 0.U && header(1,0) === 0.U
     val status = bits >= 8.U && header(7,0) === 5.U

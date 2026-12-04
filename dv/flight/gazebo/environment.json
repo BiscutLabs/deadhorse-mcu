@@ -1,0 +1,6 @@
+{
+  "image": "osrf/ros@sha256:ae7ad3ac243da1dfd8bd402a2fa08e149ffbf7a385013bd8ef798d0800accdc8",
+  "gazebo_sim": "8.11.0",
+  "distribution": "Harmonic",
+  "purpose": "Host-only flight dynamics, transport, model verification and 3D display"
+}

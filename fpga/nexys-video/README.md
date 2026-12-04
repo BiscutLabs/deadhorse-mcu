@@ -9,6 +9,27 @@ board's type-A USB HOST port disconnected from the workstation.
 
 ## Build and verify
 
+The reloadable HIL fixture starts with empty volatile application flash. Build
+and qualify its FPGA image once, then upload and verify each application over
+J13. The loader requests a cold MCU reset through the same simulated brownout
+input as BTNU. The normal CPU reset button still provides a warm pin reset.
+The uploaded application survives either MCU reset. Reprogramming the FPGA or
+removing board power clears the volatile flash. [Application packaging and upload guide](../../sw/README.md)
+
+To build the reloadable fixture from an already qualified 32 KiB prototype,
+use fresh output directories. The first command also tests the flash protocol.
+
+```powershell
+py tools/env/run.py run -- python3 -B dv/flight/gazebo/check_reload_fixture.py build/flight/F07/my-reload-fixture
+py -B dv/flight/gazebo/build_board.py --fixture-emit build/flight/F07/my-reload-fixture/emit --base-bit build/flight/F01/unified-guided02-release/nexys-video.bit --output build/flight/F07/my-reload-board
+```
+
+The final programming receipt binds the routed design, pin audit and passing
+fixture proof to the bitstream. If the route was built before an independently
+tested, byte-identical emission finished, publish it with
+`py -B dv/flight/gazebo/build_board.py --finalize --output build/flight/F07/my-reload-board --fixture-proof build/flight/F07/my-reload-fixture/result.json`.
+The programming command requires the final receipt.
+
 From the repository root use a Vivado 2025.2 command shell with Python and the
 project's pinned container available. Each command creates a new output folder.
 

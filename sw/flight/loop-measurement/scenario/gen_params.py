@@ -2,7 +2,9 @@
 """Generates src/params_gen.inc: biquad coefficients (designed for a 1 kHz loop)
 and the sec()/tilt schedule tables. Instruction counts do not depend on values."""
 import math, sys
-fs = 1000.0
+fs = float(sys.argv[2]) if len(sys.argv) > 2 else 1000.0
+if fs not in (500.0, 1000.0):
+    raise ValueError("supported filter sample rates are 500 and 1000 Hz")
 def notch(f0, Q):
     w = 2*math.pi*f0/fs; al = math.sin(w)/(2*Q); c = math.cos(w)
     a0 = 1+al
