@@ -196,7 +196,7 @@ def flight_session(plant, link, duration, pilot_source, events, take_view=None, 
 
 def emergency_disarm(link, events):
     import stream_wire as wire
-    seq = 0xfffffffe
+    seq = (link.last_pilot_seq + 1) & 0xffffffff
     frame = Pilot().frame()
     link.send(wire.pilot(link.session, seq, frame))
     deadline = time.monotonic() + .15
@@ -207,6 +207,29 @@ def emergency_disarm(link, events):
             if item["kind"] == "rc" and item["seq"] == seq:
                 return item["frame"] == frame.hex()
     return False
+
+
+def select_flight_endpoint(release, port, *, transport="auto", ethernet=None):
+    """Choose Ethernet by default when the bench release provides it, or UART for debug."""
+    if transport not in ("auto", "ethernet", "uart"):
+        raise ValueError(f"unsupported transport {transport!r}")
+    if transport == "uart" and ethernet:
+        raise ValueError("--transport uart cannot be combined with --ethernet")
+    config = release.get("ethernet") if isinstance(release, dict) else None
+    release_udp = f"udp://{config['board']}:{config['udp_port']}" if config else None
+    if ethernet:
+        if not release_udp or ethernet != release_udp:
+            raise ValueError("requested Ethernet endpoint differs from the bench release")
+        return "ethernet", release_udp
+    if transport == "uart":
+        return "uart", port
+    if transport == "ethernet":
+        if not release_udp:
+            raise ValueError("--transport ethernet requires an Ethernet-capable bench release")
+        return "ethernet", release_udp
+    if release_udp:
+        return "ethernet", release_udp
+    return "uart", port
 
 
 def record_capture_hashes(folder, report):
@@ -251,9 +274,15 @@ def capture(args, pilot_source=scripted_pilot):
                 playout = SensorPlayout(source_delays(original))
                 report["incident_sensor_delay_samples"] = len(playout.delays)
         bench_release = getattr(args,"bench_release",None)
+        flight_transport, flight_endpoint = "uart", args.port
         if bench_release:
             from firmware_upload import inputs, prepare
-            inputs(bench_release,args.firmware)
+            release, _ = inputs(bench_release,args.firmware)
+            flight_transport, flight_endpoint = select_flight_endpoint(
+                release, args.port,
+                transport=getattr(args, "transport", "auto"),
+                ethernet=getattr(args, "ethernet", None),
+            )
             if args.bitstream:
                 report.update(program(args.bitstream,folder,realtime=True,reloadable_release=bench_release))
             report["loader"] = prepare(args.port,folder,bench_release,args.firmware,
@@ -271,11 +300,14 @@ def capture(args, pilot_source=scripted_pilot):
             if bench_release:
                 # A separate epoch prevents loader acknowledgments being accepted as flight traffic.
                 flight_id = report["loader"]["session"] % 65535 + 1
-                link = stack.enter_context(StreamLink(args.port,serial_log,session=flight_id))
+                link = stack.enter_context(StreamLink(flight_endpoint,serial_log,session=flight_id))
             else:
                 link = stack.enter_context(StreamLink(args.port, serial_log))
             report["session"] = link.session
+            report["flight_transport"] = flight_transport
             report["transport"] = getattr(link.port, "settings", {"port": args.port, "baud": wire.BAUD})
+            print(f"Flight transport: {flight_transport.upper()} ({flight_endpoint}); loader/debug UART: {args.port}",
+                  flush=True)
             link.send(wire.encode(wire.START, link.session, 1))
             report["initial"] = wait_status(link, 1, events)
             warmup = 0
@@ -349,6 +381,10 @@ def main():
     parser.add_argument("--firmware", type=Path, help="verify, load as needed, and cold-boot this user flash image")
     parser.add_argument("--force-stop",action="store_true",help="explicitly take over a running reloadable fixture")
     parser.add_argument("--port", default="COM3")
+    parser.add_argument("--transport", choices=("auto", "ethernet", "uart"), default="auto",
+                        help="host-to-FPGA flight I/O MUX (auto prefers Ethernet when the bench release provides it; uart keeps J13 debug flight I/O)")
+    parser.add_argument("--ethernet", metavar="UDP_ENDPOINT",
+                        help="explicit Ethernet UDP endpoint (optional when --bench-release specifies Ethernet); --port still loads firmware")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--duration", type=float, help="seconds; assisted Xbox defaults to 900")
     parser.add_argument("--pilot", choices=("script", "xbox", "xbox-replay", *FLIGHT_PROFILES), default="script")
@@ -362,6 +398,14 @@ def main():
     parser.add_argument("--fifo-target",type=int,choices=(10,14),
                         help="board FIFO samples; default 14 for position-assisted flight, 10 otherwise")
     args = parser.parse_args()
+    if args.ethernet and (not args.bench_release or not args.ethernet.startswith("udp://")):
+        parser.error("--ethernet requires a UDP endpoint and a reloadable bench release")
+    if args.transport == "uart" and args.ethernet:
+        parser.error("--transport uart cannot be combined with --ethernet")
+    if args.transport == "ethernet" and not args.bench_release:
+        parser.error("--transport ethernet requires an Ethernet-capable --bench-release")
+    if args.port.startswith("udp://"):
+        parser.error("--port selects the physical UART loader; use --transport ethernet or --ethernet for flight datagrams")
     if bool(args.bench_release)!=bool(args.firmware) or not (args.bench_release or args.bitstream):
         parser.error("use --bitstream for the fixed fixture or both --bench-release and --firmware for the loader")
     if args.force_stop and not args.bench_release:

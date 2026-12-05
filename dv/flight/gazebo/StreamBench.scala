@@ -68,28 +68,41 @@ class StreamEvent extends Bundle {
   val kind = UInt(8.W); val length = UInt(6.W); val sequence = UInt(32.W); val payload = UInt((57*8).W)
 }
 
-class StreamTransmitter extends Module {
+class NetworkByte extends Bundle {
+  val data = UInt(8.W)
+  val last = Bool()
+}
+
+class NetworkFixturePort extends Bundle {
+  val rx = Flipped(Valid(new NetworkByte))
+  val rxError = Input(Bool())
+  val tx = Decoupled(new NetworkByte)
+}
+
+class StreamTransmitter(network: Boolean = false) extends Module {
   val io = IO(new Bundle {
     val session = Input(UInt(16.W)); val event = Flipped(Decoupled(new StreamEvent)); val line = Output(Bool())
   })
-  val uart = Module(new StreamUartTx(52))
+  val bytes = if (network) Some(IO(Decoupled(new NetworkByte))) else None
+  val uart = if (network) None else Some(Module(new StreamUartTx(52)))
   val active = RegInit(false.B)
   val position = RegInit(0.U(7.W))
   val length = Reg(UInt(7.W))
   val crc = RegInit("hffff".U(16.W))
   val data = Reg(UInt((65*8).W))
   io.event.ready := !active
-  io.line := uart.io.line
+  io.line := uart.map(_.io.line).getOrElse(true.B)
   val end = length + 10.U
   val body = position >= 2.U && position < end
   val octet = MuxLookup(position,data(7,0))(Seq(0.U->68.U,1.U->50.U,end->crc(7,0),(end+1.U)->crc(15,8)))
-  uart.io.in.valid := active
-  uart.io.in.bits := octet
+  uart.foreach { u => u.io.in.valid := active; u.io.in.bits := octet }
+  bytes.foreach { b => b.valid := active; b.bits.data := octet; b.bits.last := position === end+1.U }
+  val sent = uart.map(_.io.in.fire).getOrElse(bytes.get.fire)
   when(io.event.fire) {
     val e = io.event.bits
     data := Cat(e.payload,e.sequence,io.session,e.length.pad(8),e.kind)
     length := e.length; position := 0.U; active := true.B; crc := "hffff".U
-  }.elsewhen(uart.io.in.fire) {
+  }.elsewhen(sent) {
     when(body) { data := data >> 8; crc := StreamBytes.crc(crc,octet) }
     position := position+1.U
     when(position === end+1.U) { active := false.B }
@@ -97,20 +110,25 @@ class StreamTransmitter extends Module {
 }
 
 /** A bounded host packet receiver. The commit strobe follows both CRC bytes. */
-class StreamReceiver(reloadable: Boolean = false) extends Module {
+class StreamReceiver(reloadable: Boolean = false, network: Boolean = false) extends Module {
   val io = IO(new Bundle {
     val line = Input(Bool()); val valid = Output(Bool()); val error = Output(Bool())
     val kind = Output(UInt(8.W)); val session = Output(UInt(16.W)); val sequence = Output(UInt(32.W))
     val payload = Output(UInt((26*8).W));val length=Output(UInt(6.W))
   })
-  val uart = Module(new StreamUartRx(52)); uart.io.line := io.line
+  val bytes = if (network) Some(IO(Flipped(Valid(new NetworkByte)))) else None
+  val rxError = if (network) Some(IO(Input(Bool()))) else None
+  val uart = if (network) None else Some(Module(new StreamUartRx(52)))
+  uart.foreach(_.io.line := io.line)
+  val byteValid = uart.map(_.io.valid).getOrElse(bytes.get.valid)
+  val byteError = uart.map(_.io.error).getOrElse(rxError.get && byteValid)
   val pos = RegInit(0.U(6.W))
   val body = Reg(Vec(34,UInt(8.W)))
   val length = RegInit(0.U(6.W))
   val crc = RegInit("hffff".U(16.W))
   val low = Reg(UInt(8.W))
   val idle = RegInit(0.U(21.W))
-  val data = uart.io.data
+  val data = uart.map(_.io.data).getOrElse(bytes.get.bits.data)
   val end = length + 10.U
   val loaderSizes = if (reloadable)
     Seq(0x10 -> 0, 0x11 -> 0, 0x12 -> 16, 0x13 -> 0, 0x14 -> 4, 0x15 -> 0)
@@ -121,9 +139,18 @@ class StreamReceiver(reloadable: Boolean = false) extends Module {
   io.length:=length
   io.kind := body(0); io.session := Cat(body(3),body(2)); io.sequence := StreamBytes.pack(body.slice(4,8))
   io.payload := StreamBytes.pack(body.slice(8,34))
-  io.valid := false.B; io.error := uart.io.error
-  when(uart.io.error) { pos := 0.U }
-  .elsewhen(uart.io.valid) {
+  val reject = if (network) {
+    val dropping = RegInit(false.B)
+    val last = bytes.get.bits.last
+    val malformed = byteError || (pos === 0.U && data =/= 68.U) ||
+      (pos === 1.U && data =/= 50.U) || (pos === 3.U && !sizeOK) ||
+      (last =/= (pos >= 10.U && pos === end+1.U))
+    when(byteValid) { dropping := !last && (dropping || malformed) }
+    byteValid && (dropping || malformed)
+  } else byteError
+  io.valid := false.B; io.error := reject
+  when(reject) { pos := 0.U }
+  .elsewhen(byteValid) {
     idle := 0.U
     when(pos===0.U) { when(data===68.U){pos:=1.U} }
     .elsewhen(pos===1.U) { pos:=Mux(data===50.U,2.U,Mux(data===68.U,1.U,0.U)); crc:="hffff".U }
@@ -256,9 +283,10 @@ class StreamPwm extends Module {
     StreamBytes.le(io.enabled,2) ++ StreamBytes.le(channelGood.asUInt,2) ++ groups)
 }
 
-class StreamBench(protected val reloadId: Option[BigInt] = None) extends RawModule {
+class StreamBench(protected val reloadId: Option[BigInt] = None, network: Boolean = false) extends RawModule {
   protected def imagePort(rx: StreamReceiver, allowed: Bool, start: Bool, running: Bool,
                           ready: Bool): Option[ValidIO[StreamEvent]] = None
+  val ethernet = if (network) Some(IO(new NetworkFixturePort)) else None
   val clk=IO(Input(Clock())); val up=IO(Input(Bool())); val serialIn=IO(Input(Bool())); val serialOut=IO(Output(Bool()))
   val cs=IO(Input(Bool()));val sclk=IO(Input(Bool()));val mosi=IO(Input(Bool()));val miso=IO(Output(Bool()))
   val spiDisabled=IO(Input(UInt(3.W)));val actuator=IO(Input(UInt(9.W)));val disabled=IO(Input(UInt(9.W)))
@@ -275,25 +303,73 @@ class StreamBench(protected val reloadId: Option[BigInt] = None) extends RawModu
     val rx=Module(new StreamReceiver(reloadId.isDefined));rx.io.line:=pins(0)
     val session=RegInit(0.U(16.W))
     val running=RegInit(false.B)
-    val startRequest=rx.io.valid && rx.io.kind===1.U && rx.io.session=/=0.U
-    // A normal loader probe cannot stop an active pilot. RST! is the explicit
-    // takeover sequence for a crashed/disconnected HIL client.
-    val start=if(reloadId.isDefined)
-      startRequest && (!running || rx.io.sequence === "h52535421".U)
-    else startRequest
-    val allowed=rx.io.valid && rx.io.session===session && session=/=0.U
     val imageReady=WireDefault(true.B)
-    val go=allowed && rx.io.kind===2.U && imageReady; val stop=allowed && rx.io.kind===3.U
-    val poll=allowed && rx.io.kind===4.U; val put=allowed && rx.io.kind===5.U
-    val pilot=allowed && rx.io.kind===6.U
-    val extraEvent=imagePort(rx,allowed,start,running,imageReady)
+    val netRx = ethernet.map { port =>
+      val decoder = Module(new StreamReceiver(network = true))
+      decoder.io.line := true.B
+      decoder.bytes.get <> port.rx
+      decoder.rxError.get := port.rxError
+      decoder
+    }
+    val owner = if (network) Some(RegInit(false.B)) else None
+    val launchTicket = if (network) Some(RegInit(0.U(16.W))) else None
+    val netLive = if (network) Some(RegInit(false.B)) else None
+    val serialStart = rx.io.valid && rx.io.kind === 1.U && rx.io.session =/= 0.U
+    val takeSerial = serialStart && (!running || rx.io.sequence === "h52535421".U)
+    val takeNet = netRx.map(n => n.io.valid && n.io.kind === 1.U && n.io.session =/= 0.U &&
+      n.io.session === launchTicket.get &&
+      n.io.sequence === 1.U && imageReady && !running && !serialStart).getOrElse(false.B)
+    owner.foreach { route =>
+      when(takeSerial) { route := false.B }.elsewhen(takeNet) { route := true.B }
+    }
+    val fromNet = takeNet || (owner.getOrElse(false.B) && !takeSerial)
+    def select(serial: UInt, net: StreamReceiver => UInt): UInt =
+      netRx.map(n => Mux(fromNet, net(n), serial)).getOrElse(serial)
+    val kind = select(rx.io.kind, _.io.kind)
+    val seq = select(rx.io.sequence, _.io.sequence)
+    val payload = select(rx.io.payload, _.io.payload)
+    val length = select(rx.io.length, _.io.length)
+    val sourceSession = select(rx.io.session, _.io.session)
+    val valid = netRx.map(n => Mux(fromNet, n.io.valid, rx.io.valid)).getOrElse(rx.io.valid)
+    val rxError = netRx.map(n => Mux(fromNet, n.io.error, rx.io.error)).getOrElse(rx.io.error)
+    val startRequest = serialStart || takeNet
+    val start = if(reloadId.isDefined) takeSerial || takeNet else serialStart
+    val allowed = valid && sourceSession === session && session =/= 0.U && (!fromNet || netLive.getOrElse(false.B))
+    val go=allowed && kind===2.U && imageReady; val stop=allowed && kind===3.U
+    val poll=allowed && kind===4.U
+    // UDP may duplicate or reorder datagrams. Never reapply old receiver commands
+    // or sensor samples. A gap/starvation remains visible in the physical audit.
+    def freshStream(command: Int): Bool = {
+      val offered = allowed && kind === command.U
+      if (!network) offered else {
+        val previous = RegInit(0.U(32.W))
+        val delta = seq - previous
+        val fresh = delta =/= 0.U && !delta(31)
+        val accepted = offered && (!fromNet || fresh)
+        when(start) { previous := 0.U }.elsewhen(accepted) { previous := seq }
+        accepted
+      }
+    }
+    val put = freshStream(5)
+    val pilot = freshStream(6)
+    val extraEvent=imagePort(rx,allowed && !fromNet,takeSerial,running,imageReady)
+    launchTicket.foreach { ticket =>
+      val reply = extraEvent.get
+      when(takeSerial || takeNet) { ticket := 0.U }
+        .elsewhen(reply.valid && reply.bits.payload(16,0) === "h00014".U) {
+          // Only a successful J13 BOOT authorizes the following flight epoch.
+          ticket := Mux(session === 65535.U, 1.U, session + 1.U)
+        }
+      when(takeSerial || stop) { netLive.get := false.B }
+        .elsewhen(takeNet) { netLive.get := true.B }
+    }
     val eventCount=4+extraEvent.size
     val us=RegInit(0.U(32.W));val sub=RegInit(0.U(6.W));sub:=Mux(sub===47.U,0.U,sub+1.U)
     when(sub===47.U){us:=us+1.U}
     val pace=RegInit(0.U(17.W));val tick=running && pace===95999.U
     pace:=Mux(!running || tick,0.U,pace+1.U)
     val samples=withReset(!localUp || start || stop){Module(new StreamFifo(128,16))}
-    samples.io.in.valid:=put;samples.io.in.bits:=Cat(rx.io.sequence,rx.io.payload(159,64))
+    samples.io.in.valid:=put;samples.io.in.bits:=Cat(seq,payload(159,64))
     samples.io.out.ready:=tick
     val pending=RegInit(false.B);val active=RegInit(0.U(128.W))
     val bmi=Module(new StreamBmi)
@@ -304,14 +380,14 @@ class StreamBench(protected val reloadId: Option[BigInt] = None) extends RawModu
     when(tick){pending:=samples.io.out.valid; when(samples.io.out.valid){active:=samples.io.out.bits}}
     when(go && samples.io.out.valid && !running){running:=true.B;pace:=0.U}
     when(start || stop){pending:=false.B;running:=false.B}
-    when(start){session:=rx.io.session}
+    when(start){session:=sourceSession}
     val consumed=RegInit(0.U(32.W));when(bmi.io.got){consumed:=bmi.io.sequence}
     when(start){consumed:=0.U}
     val pwm=Module(new StreamPwm);pwm.io.level:=pins(12,4);pwm.io.enabled:= ~pins(21,13)
     pwm.io.us:=us;pwm.io.consumed:=consumed;pwm.io.running:=running;pwm.io.clear:=start
 
     val pilots=withReset(!localUp || start || stop){Module(new StreamFifo(245,4))}
-    pilots.io.in.valid:=pilot;pilots.io.in.bits:=Cat(rx.io.length(4,0),rx.io.sequence,rx.io.payload)
+    pilots.io.in.valid:=pilot;pilots.io.in.bits:=Cat(length(4,0),seq,payload)
     val radioTx=withReset(!localUp || start || stop){Module(new StreamUartTx(114,2,7))}
     val radioRx=withReset(!localUp || start || stop){Module(new StreamUartRx(114))}
     crsfTx:=radioTx.io.line;radioRx.io.line:=crsfSense
@@ -346,12 +422,12 @@ class StreamBench(protected val reloadId: Option[BigInt] = None) extends RawModu
     when(start || stop){sending:=false.B;awaitingMonitor:=false.B;drain:=0.U}
 
     val reply=RegNext(start || go || stop || poll,false.B)
-    val ack=RegEnable(rx.io.sequence,start || go || stop || poll)
+    val ack=RegEnable(seq,start || go || stop || poll)
     val ticks=RegInit(0.U(32.W));val released=RegInit(0.U(32.W));val reads=RegInit(0.U(32.W))
     val missed=RegInit(0.U(32.W));val old=RegInit(0.U(32.W));val bad=RegInit(0.U(32.W))
     val dropped=RegInit(0.U(32.W));val rcSeen=RegInit(0.U(32.W));val sticky=RegInit(0.U(16.W))
     val unread=tick && pending && !(bmi.io.got && bmi.io.sequence===active(127,96))
-    val badFrame=rx.io.error || (rx.io.valid && !allowed && !startRequest)
+    val badFrame=rxError || (valid && !allowed && !startRequest)
     val oversize=put && !samples.io.in.ready
     val radioFull=pilot && !pilots.io.in.ready
     val badGo=go && (!samples.io.out.valid || running)
@@ -380,8 +456,17 @@ class StreamBench(protected val reloadId: Option[BigInt] = None) extends RawModu
     val requests=Wire(Vec(eventCount,Bool()))
     val slots=Reg(Vec(eventCount,new StreamEvent));val occupied=RegInit(0.U(eventCount.W))
     val index=PriorityEncoder(occupied);val pop=Wire(UInt(eventCount.W))
-    tx.io.event.valid:=occupied.orR;tx.io.event.bits:=slots(index)
-    pop:=Mux(tx.io.event.fire,UIntToOH(index,eventCount),0.U)
+    val onNetwork = owner.getOrElse(false.B)
+    tx.io.event.valid:=occupied.orR && !onNetwork; tx.io.event.bits:=slots(index)
+    val networkSent = ethernet.map { port =>
+      val netTx = Module(new StreamTransmitter(network = true))
+      netTx.io.session := session
+      netTx.io.event.valid := occupied.orR && onNetwork
+      netTx.io.event.bits := slots(index)
+      port.tx <> netTx.bytes.get
+      netTx.io.event.fire
+    }.getOrElse(false.B)
+    pop:=Mux(tx.io.event.fire || networkSent,UIntToOH(index,eventCount),0.U)
     for(i<-0 until eventCount){
       requests(i):=events(i).valid
       when(events(i).valid && (!occupied(i) || pop(i))){slots(i):=events(i).bits}

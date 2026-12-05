@@ -1,6 +1,6 @@
 # Status
 
-Single progress tracker. Last updated: 2026-12-04
+Single progress tracker. Last updated: 2026-12-05
 States: `[ ]` not started, `[~]` in progress, `[!]` blocked, `[x]` complete,
 `[-]` withdrawn.
 Decision checks record the user's approvals, not implementation completion.
@@ -336,6 +336,10 @@ production verification debt. T31 is withdrawn rather than deferred work.
 - [ ] Bring-up, production test/calibration, characterization and flight validation
 
 ## Log
+
+- 2026-12-05: F07 completed physical 1 Gbps RJ45 Ethernet flight bring-up and Ethernet-default / UART-debug MUX on Nexys Video (`rgmii-id-board05`, `bitstream_sha256: 3e75db4f…`, unchanged `chip_core_sha256: 6a2d7949…`, `WNS +0.057 ns`, `WHS +0.008 ns`, 0 unwaived CDC). Added RTL8211E `RGMII-ID` MDIO init with `PHYID1` verification and trailing IDLE MDC clocks, `PLLE2_BASE` lock watchdog, `BUFIO` + 12-tap `IDELAYE2` RX, and `--transport {auto,ethernet,uart}`. Passed live 85 s `vtol-script` flight over UDP (32/32 checks, 42,502 IMU reads, 0 misses, 0.713 ms median pilot latency), 40 s `vtol-yaw-release` over `--transport uart` on the same bitstream (14/14 checks), and live UDP link-loss/isolation/MUX-switchback tests. Impacted host/MDIO/boundary/CDC/structure tests passed (full ASIC CI skipped per user instruction). [F07 report](tasks/reports/F07.md)
+
+- 2026-12-04: F07 added the user-authorized external Ethernet flight transport. The emitted fixture passed its serial boot and UDP pin-level tests, and the production core netlist matched across overlay insertion. The physical RJ45 run is open. [F07 report](tasks/reports/F07.md)
 
 - 2026-12-04: F07 verified the revised Xbox mode-button protocol, hover yaw braking and wing-borne bank/pitch control on the Nexys. Sustained yaw release recoil fell from 11.38° to 0.59°. The airplane settled at the pilot's changed altitude and returned to hover from that height. The measured worst 500 Hz publication took 10,500 cycles with zero misses. [Flight evidence](tasks/reports/F07.md)
 - 2026-12-04: F07 verified the Y-toggle mapping and flew both conversions on Nexys with external receiver commands and the approved wider Gazebo-only GPS feed. In the original Xbox replay, pitch wobble fell from 3.97° to 0.69° peak-to-peak. Full-stick hover reached 1.49 m/s. In wing-borne cruise the rear ESC held 1,000 µs and both modeled hinges reached 90°. [Flight evidence](tasks/reports/F07.md)

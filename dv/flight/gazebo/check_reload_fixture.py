@@ -29,7 +29,7 @@ def emitted(folder):
     return {p.name:digest(p) for p in files}
 
 
-def run(out,candidate=None):
+def run(out,candidate=None,ethernet=False):
     out=out.resolve()
     out.relative_to(ROOT/"build")
     out.mkdir(parents=True,exist_ok=False)
@@ -53,15 +53,19 @@ def run(out,candidate=None):
                     mutation="write strobe at idle on an arbitrary WRITE request"),
                 runs={},source_sha256={})
     try:
-        for path in [*sources,HERE/"reload_test.cpp",HERE/"reload_nor_test.cpp",Path(__file__)]:
+        network_checks = [HERE/"ethernet/fixture_checks.hh"] if ethernet else []
+        for path in [*sources,HERE/"reload_test.cpp",HERE/"reload_nor_test.cpp",Path(__file__),*network_checks]:
             result["source_sha256"][path.relative_to(ROOT).as_posix()]=hashlib.sha256(path.read_bytes()).hexdigest()
         inputs=", ".join(f'file("{p}")' for p in sources)
         result["runs"]["emit"]=command("emit",[sys.executable,"tools/sbt.py",
             f"set hw / Test / unmanagedSources ++= Seq({inputs})",
-            f"hw/Test/runMain deadhorse.flight.Emit{TOP} {out}/emit",
+            f"hw/Test/runMain deadhorse.flight.Emit{TOP} {out}/emit" + (" --ethernet" if ethernet else ""),
             f"hw/Test/runMain deadhorse.flight.EmitBenchImageFormal {out}/formal"])
         need_id=(out/"emit/fixture-id.hex").read_text().strip().lower()
-        fixture_id=hashlib.sha256(b"".join(p.read_bytes() for p in sources)).digest()[:16]
+        tag = b"gazebo-ethernet-flight-v1" if ethernet else b""
+        fixture_id=hashlib.sha256(b"".join(p.read_bytes() for p in sources) + tag).digest()[:16]
+        if ethernet:
+            result["flight_transport"]="ethernet"
         if need_id!=fixture_id.hex(): raise ValueError("emitted fixture identification differs from source digest")
         for path in sources:
             if result["source_sha256"][path.relative_to(ROOT).as_posix()]!=hashlib.sha256(path.read_bytes()).hexdigest():
@@ -90,10 +94,13 @@ def run(out,candidate=None):
             pin_source=HERE/"reload_test.cpp"
             pin_digest=hashlib.sha256(pin_source.read_bytes()).hexdigest()
             build=command("verilate",["verilator","-Wno-fatal","--cc","--exe","--build","-j","3",
-                "--top-module",TOP,"--Mdir",mdir,f"-I{pin_rtl}",pin_rtl/(TOP+".sv"),HERE/"reload_test.cpp"])
+                "--top-module",TOP,"--Mdir",mdir,*(["-CFLAGS","-DBENCH_ETHERNET"] if ethernet else []),
+                f"-I{pin_rtl}",pin_rtl/(TOP+".sv"),HERE/"reload_test.cpp"])
             checked=command("pins",[mdir/("V"+TOP),out/"reference.bin",out/"fixture-id.bin"])
             if f"CRC32={result['image_crc32']}" not in (out/"pins.log").read_text():
                 raise ValueError("independent Python CRC32 differs from complete pin campaign")
+            if ethernet and "PASS UDP epoch binding, framing, backpressure, flash isolation, IMU/RC replay and STOP" not in (out/"pins.log").read_text().splitlines():
+                raise ValueError("missing UDP fixture pin checks")
             if pin_digest!=hashlib.sha256(pin_source.read_bytes()).hexdigest():
                 raise RuntimeError("pin checker changed during compile or simulation")
             checked["driver_sha256"]=pin_digest
@@ -150,5 +157,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output",type=Path)
     parser.add_argument("--candidate",type=Path,help="existing complete emission to compare and run at the pins")
+    parser.add_argument("--ethernet", action="store_true", help="also exercise the external datagram interface")
     args=parser.parse_args()
-    raise SystemExit(0 if run(args.output,args.candidate) else 1)
+    raise SystemExit(0 if run(args.output,args.candidate,args.ethernet) else 1)

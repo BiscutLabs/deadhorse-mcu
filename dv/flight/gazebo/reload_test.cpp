@@ -49,6 +49,9 @@ class Fixture {
 public:
     uint64_t resetRises=0,resetFalls=0,cycles=0,assertedAt=0,lastHoldClocks=0;
     unsigned session=Session;
+#ifdef BENCH_ETHERNET
+#include "ethernet/fixture_checks.hh"
+#endif
     Fixture(){
         top.clk=0; top.up=0; top.serialIn=1; top.cs=1; top.sclk=0; top.mosi=0;
         top.spiDisabled=0; top.actuator=0; top.disabled=511; top.crsfSense=1;
@@ -58,7 +61,11 @@ public:
     }
     void run(unsigned count) {
         for(unsigned i=0;i<count;++i){
-            top.clk=0;top.eval();top.clk=1;top.eval();++cycles;
+            top.clk=0;top.eval();
+#ifdef BENCH_ETHERNET
+            sampleNetwork();
+#endif
+            top.clk=1;top.eval();++cycles;
             if(watchHold && lastHold!=bool(top.extraEvent_holdReset)){
                 if(top.extraEvent_holdReset){++resetRises;assertedAt=cycles;}
                 else {++resetFalls;lastHoldClocks=cycles-assertedAt;}
@@ -208,6 +215,10 @@ static void check(const Bytes &image,const Bytes &id) {
     f.exchange(Boot,33,sum(crc));f.run(8192);
     need(!f.holding() && f.resetRises==rises+1 && f.resetFalls==2,"same-image warm reboot pulse");
     need(f.lastHoldClocks>=96000,"same-image cold reset pulse too short");
+#ifdef BENCH_ETHERNET
+    f.checkNetwork();
+    f.exchange(1,51);
+#endif
     f.send(5,1,Bytes(20,0));auto go=f.exchange(2,40);
     need(little(go,10,2)==1,"HIL did not run");
     progress(f.exchange(Info,41),Blocks,crc,false);f.exchange(Ident,42);

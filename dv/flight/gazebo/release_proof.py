@@ -23,8 +23,13 @@ def verify_proof(path,fixture_id,emission):
     folder=path.parent
     content=path.read_bytes()
     proof=json.loads(content)
-    identity=hashlib.sha256(b"".join((ROOT/name).read_bytes() for name in DESIGN)).hexdigest()[:32]
-    sources={name:digest(ROOT/name) for name in (*DESIGN,*TESTS)}
+    network = proof.get("flight_transport") == "ethernet"
+    tag = b"gazebo-ethernet-flight-v1" if network else b""
+    identity=hashlib.sha256(b"".join((ROOT/name).read_bytes() for name in DESIGN)+tag).hexdigest()[:32]
+    extra = ("dv/flight/gazebo/ethernet/fixture_checks.hh",) if network else ()
+    sources={name:digest(ROOT/name) for name in (*DESIGN,*TESTS,*extra)}
+    if network and "PASS UDP epoch binding, framing, backpressure, flash isolation, IMU/RC replay and STOP" not in (folder/"pins.log").read_text().splitlines():
+        raise ValueError("missing Ethernet transport evidence")
     if (proof.get("status")!="passed" or proof.get("fixture_id")!=fixture_id or identity!=fixture_id or
             proof.get("source_sha256")!=sources or proof.get("fixture_emission_sha256")!=emission or
             {f.name:digest(f) for f in (folder/"emit").glob("*.sv")}!=emission):

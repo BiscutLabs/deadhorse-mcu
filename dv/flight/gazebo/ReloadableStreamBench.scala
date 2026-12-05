@@ -142,7 +142,7 @@ class BenchImageLoader(blocks: Int, fixtureId: BigInt, guardCycles: Int = 96000,
   }
 }
 
-class ReloadableStreamBench(id: BigInt) extends StreamBench(Some(id)) {
+class ReloadableStreamBench(id: BigInt, network: Boolean = false) extends StreamBench(Some(id), network) {
   override protected def imagePort(rx: StreamReceiver, allowed: Bool, start: Bool,
                                    running: Bool, ready: Bool): Option[ValidIO[StreamEvent]] = {
     val flashCs = IO(Input(Bool())).suggestName("flashCs")
@@ -178,12 +178,14 @@ class ReloadableStreamBench(id: BigInt) extends StreamBench(Some(id)) {
 }
 
 object EmitReloadableStreamBench extends App {
-  require(args.length == 1)
+  require(args.length == 1 || (args.length == 2 && args(1) == "--ethernet"))
+  val network = args.length == 2
   val hash = MessageDigest.getInstance("SHA-256")
   Seq("dv/flight/bench/BenchNor.scala", "dv/flight/gazebo/StreamBench.scala",
       "dv/flight/gazebo/ReloadableStreamBench.scala").foreach(p => hash.update(Files.readAllBytes(Paths.get(p))))
+  if (network) hash.update("gazebo-ethernet-flight-v1".getBytes("UTF-8"))
   val hex = hash.digest().take(16).map(b => f"${b & 255}%02x").mkString
-  ChiselStage.emitSystemVerilogFile(new ReloadableStreamBench(BigInt(hex, 16)), Array("--target-dir",args(0)),
+  ChiselStage.emitSystemVerilogFile(new ReloadableStreamBench(BigInt(hex, 16), network), Array("--target-dir",args(0)),
     Array("--disable-all-randomization","--strip-debug-info"))
   Files.writeString(Paths.get(args(0), "fixture-id.hex"), hex + "\n")
 }

@@ -5,6 +5,14 @@ create_cell -reference $fixtureTop -black_box $fixture
 foreach name {clk up serialIn cs sclk mosi} {create_pin -direction IN $fixture/$name}
 foreach name {actuator disabled} {create_pin -direction IN -from 8 -to 0 $fixture/$name}
 foreach name {serialOut miso} {create_pin -direction OUT $fixture/$name}
+if {[info exists gazeboEthernet] && $gazeboEthernet} {
+    foreach name {ethernet_rx_valid ethernet_rx_bits_last ethernet_rxError ethernet_tx_ready} {
+        create_pin -direction IN $fixture/$name
+    }
+    create_pin -direction IN -from 7 -to 0 $fixture/ethernet_rx_bits_data
+    foreach name {ethernet_tx_valid ethernet_tx_bits_last} {create_pin -direction OUT $fixture/$name}
+    create_pin -direction OUT -from 7 -to 0 $fixture/ethernet_tx_bits_data
+}
 if {$gazeboStream} {
     create_pin -direction IN -from 2 -to 0 $fixture/spiDisabled
     create_pin -direction IN $fixture/crsfSense

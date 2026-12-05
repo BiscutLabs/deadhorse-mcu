@@ -4,6 +4,11 @@ Use the Nexys Video to fly a simulated hover disturbance and Gazebo's 3D viewer 
 
 ## How the two cables carry the test
 
+The optional Nexys RJ45 transport carries live sensor and actuator datagrams.
+J13 still handles application loading. The bench-specific build and qualification
+instructions describe the direct cable and the production boundary check.
+[Ethernet bench transport](ethernet/README.md)
+
 ```mermaid
 flowchart LR
   G["PC · Gazebo Harmonic<br/>Stallion dynamics and 3D scene"] -->|body acceleration and angular rate| H["PC bridge<br/>quantize and log"]

@@ -62,17 +62,23 @@ class StreamLink:
         self.events = queue.SimpleQueue()
         self.done = threading.Event()
         self.lock = threading.Lock()
+        self.last_pilot_seq = 0
 
     def __enter__(self):
-        if sys.platform == "win32":
+        self.datagrams = self.port_name.startswith("udp://")
+        if self.datagrams:
+            from udp_link import UdpPort
+            self.port = UdpPort(self.port_name)
+        elif sys.platform == "win32":
             from ftdi_uart import FtdiUart
             self.port = FtdiUart(self.port_name, wire.BAUD)
         else:
             import serial
             self.port = serial.Serial(self.port_name, wire.BAUD, timeout=.02, write_timeout=.1)
         try:
-            self.port.reset_input_buffer()
-            self.reader = threading.Thread(target=self._read, name="J13-capture", daemon=True)
+            if not self.datagrams:
+                self.port.reset_input_buffer()
+            self.reader = threading.Thread(target=self._read, name="fixture-capture", daemon=True)
             self.reader.start()
         except BaseException:
             self.port.close()
@@ -89,15 +95,19 @@ class StreamLink:
         decoder = wire.StreamDecoder(self.session if self.acquire_session else None)
         try:
             while not self.done.is_set():
-                available = self.port.in_waiting
-                if not available and sys.platform == "win32":
-                    # A pending synchronous D2XX read can serialize writes on this
-                    # handle. Before GO the fixture can be silent for an entire timeout.
-                    time.sleep(.0005)
-                    continue
-                data = self.port.read(min(8192, max(1, available)))
-                if data:
+                if self.datagrams:
+                    data = self.port.read_datagram()
+                else:
+                    available = self.port.in_waiting
+                    if not available and sys.platform == "win32":
+                        # A pending synchronous D2XX read can serialize writes on this handle.
+                        time.sleep(.0005)
+                        continue
+                    data = self.port.read(min(8192, max(1, available)))
+                if data or (self.datagrams and data is not None):
                     stamp = self._record(b"R", data)
+                    if self.datagrams:
+                        self.port.validate(data)
                     for packet in decoder.feed(data):
                         if packet["session"] == self.session:
                             self.events.put(dict(observation(packet), host_ns=stamp))
@@ -105,6 +115,8 @@ class StreamLink:
             self.events.put(exc)
 
     def send(self, packet):
+        if packet[2] == wire.PILOT:
+            self.last_pilot_seq = wire.HEADER.unpack_from(packet, 2)[3]
         stamp = self._record(b"W", packet)
         if self.port.write(packet) != len(packet):
             raise IOError("short write to the Nexys")
@@ -116,7 +128,7 @@ class StreamLink:
         except queue.Empty:
             return None
         if isinstance(event, Exception):
-            raise RuntimeError("J13 capture stopped") from event
+            raise RuntimeError("fixture capture stopped") from event
         return event
 
     def __exit__(self, exc_type, exc, traceback):

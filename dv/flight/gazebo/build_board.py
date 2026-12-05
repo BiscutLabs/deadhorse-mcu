@@ -32,7 +32,7 @@ def inputs(out, bit, fixture, nor):
             "snapshot": snapshot(out, dcp, [fixture, nor])}
 
 
-def verify_and_publish(out,fixture_proof=None):
+def verify_and_publish(out,fixture_proof=None,ethernet=None):
     initial = json.loads((out / "gazebo-build-inputs.json").read_text())
     bit, fixture = ((PRODUCTS / initial[k]).resolve(strict=True) for k in ("base_bit", "fixture"))
     nor = (PRODUCTS/initial["nor"]).resolve(strict=True) if "nor" in initial else None
@@ -81,6 +81,10 @@ def verify_and_publish(out,fixture_proof=None):
     result = {"schema": 1, "profile": profile, **binding,
               "fixture_emission_sha256":emission,
               "pin_map_sha256": digest(audit / "gazebo-pin-map.tsv"), **released}
+    if ethernet is not None:
+        if json.loads(proof).get("flight_transport") != "ethernet":
+            raise ValueError("Ethernet route requires the UDP physical-pin simulation")
+        result["ethernet"] = ethernet
     publish_bytes(out/"gazebo-hil.json",(json.dumps(result,indent=2)+"\n").encode())
     if reloadable:
         publish_verified_fixture(image,released)
