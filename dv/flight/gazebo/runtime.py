@@ -27,7 +27,7 @@ class Runtime:
         self.name = "deadhorse-gazebo-" + uuid.uuid4().hex[:10]
         self.gui = gui
         self.rural = rural
-        self.follow_offset = (-2.7,-1.25,.41) if rural else (-1.5,-1.7,.70)
+        self.follow_offset = (-1.95,-0.92,.36) if rural else (-1.2,-1.3,.55)
         self.rural_gui_config = None
         self.client = None
         self.client_log = None
@@ -142,7 +142,7 @@ class Runtime:
         elif live_world:
             cmd += ["-r", inside(live_world)]
         else:
-            cmd += ["--record-path", self.output + "/recording", GZ + "/stallion.sdf"]
+            cmd += ["--record-path", self.output + "/recording", GZ + "/unalaska.sdf"]
         self.serverlog = (self.folder / "server.log").open("wb")
         self.child = subprocess.Popen(["docker", "exec", self.name, "/ros_entrypoint.sh", *server_cpu, *cmd],
                                       stdout=self.serverlog, stderr=subprocess.STDOUT)

@@ -10,7 +10,7 @@ from runtime import BUILD, HERE
 
 class RuralAirfieldTest(unittest.TestCase):
     def test_only_field_appearance_changes(self):
-        original = ET.parse(HERE/"stallion.sdf").find("world")
+        original = ET.parse(HERE/"unalaska.sdf").find("world")
         rural = deepcopy(original)
         add_visuals(rural, "/scene")
         self.assertEqual(rural.findtext("scene/grid"), "false")

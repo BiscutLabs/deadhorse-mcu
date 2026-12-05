@@ -19,8 +19,8 @@ GNSS = struct.Struct("<Q5d")
 ZERO = (0,) * 9
 
 
-def write_world(path, token, navigation=False, rural=False):
-    tree = ET.parse(HERE / "stallion.sdf")
+def write_world(path, token, navigation=False, rural=False, airframe="unalaska"):
+    tree = ET.parse(HERE / "unalaska.sdf")
     world = tree.find("world")
     if rural:
         from rural_airfield import add_visuals
@@ -46,7 +46,7 @@ def write_world(path, token, navigation=False, rural=False):
     ET.SubElement(plugin, "live_port").text = str(PORT)
     ET.SubElement(plugin, "session").text = str(token)
     body = plant.find('./link[@name="body"]')
-    for name, x, y in (("left", .16, .19), ("right", .16, -.19), ("rear", -.29, 0)):
+    for name, x, y in (("left", .136, .16), ("right", .136, -.16), ("rear", -.20, 0)):
         for kind in ("collision", "visual"):
             foot = ET.SubElement(body, kind, name="bench_foot_" + name)
             ET.SubElement(foot, "pose").text = f"{x} {y} -0.085 0 0 0"
@@ -105,8 +105,9 @@ def decode(data, token, arrival):
 
 class LivePlant:
     """One receiver thread and one PWM producer may use this context concurrently."""
-    def __init__(self, folder, gui=True, navigation=False, rural=False):
+    def __init__(self, folder, gui=True, navigation=False, rural=False, airframe="unalaska"):
         self.folder = Path(folder).resolve()
+        self.airframe = airframe
         self.runtime = Runtime(self.folder, gui, rural=rural)
         self.navigation = navigation
         self.token = secrets.randbits(63) + 1
@@ -121,7 +122,7 @@ class LivePlant:
         if world.exists():
             raise FileExistsError(f"Choose a fresh live output directory: {world.parent}")
         rt = self.runtime
-        write_world(world, self.token, self.navigation, rural=rt.rural)
+        write_world(world, self.token, self.navigation, rural=rt.rural, airframe=self.airframe)
         publish=["-p", f"127.0.0.1::{PORT}/udp"] if publish_port else []
         rt.start([*publish, "-e", "LP_NUM_THREADS=2"])
         if rt.rural:

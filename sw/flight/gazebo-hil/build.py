@@ -20,8 +20,11 @@ def main():
     assisted.add_argument("--altitude-hold",action="store_true",help="500 Hz bench with pilot-selected barometric height hold")
     assisted.add_argument("--position-hold",action="store_true",help="500 Hz bench with assisted ground takeoff, velocity and position hold")
     assisted.add_argument("--vtol",action="store_true",help="position-assisted Gazebo bench with reversible fixed-wing flight")
+    assisted.add_argument("--unalaska",action="store_true",help="Unalaska 750 mm tilt-tail tricopter flying-wing VTOL profile")
     parser.add_argument("--native",action="store_true",help="also build the interactive 500 Hz host reference")
     args = parser.parse_args()
+    if args.unalaska:
+        args.vtol = True
     if args.vtol:
         args.position_hold = True
     if args.altitude_hold or args.position_hold:
@@ -58,8 +61,9 @@ def main():
         inputs.append(HERE / "native_rt_io.h")
     if args.vtol:
         flags.extend(["-DGAZEBO_VTOL", "-fno-math-errno"])
+        inputs.append(HERE / "unalaska.h")
         sources[2]=HERE / "vtol_control_step.c"
-        inputs.extend([HERE / "vtol.h",sources[2]])
+        inputs.append(sources[2])
     with (out / "build.log").open("w") as log:
         def run(command):
             subprocess.run(command, cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -128,7 +132,8 @@ def main():
         profile = "gazebo-realtime-position500"
     if args.vtol:
         profile = "gazebo-realtime-vtol500"
-    metadata = dict(profile=profile, flash_layout=layout, sram_layout="unified", main_sram_bytes=32768,
+    metadata = dict(profile=profile, airframe="unalaska",
+                    flash_layout=layout, sram_layout="unified", main_sram_bytes=32768,
                     application_bytes=30720, payload_bytes=len(payload), allocation=allocation,
                     sha256=hashlib.sha256(nor).hexdigest(),
                     compiler=subprocess.check_output([gcc, "-dumpfullversion"], text=True).strip(),

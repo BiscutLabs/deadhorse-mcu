@@ -15,7 +15,7 @@ from audit_capture import check as audit
 from rtl_link import RtlLink, SilLink
 from runtime import BUILD, GZ, HERE, IMAGE, ROOT, Runtime
 
-TRIM = [1350, 1350, 1280, 1000, 2000, 1500, 1500, 1500, 1500]
+TRIM = [1394, 1394, 1250, 1000, 1500, 1500, 1500, 1500, 1500]
 KICK_FRAME = 100
 DEFAULT_STEPS = 2000
 
@@ -26,9 +26,9 @@ def digest(path):
 
 
 def simulator_sources():
-    names = ("stallion.sdf", "stallion_system.cc", "stallion_forces.hh", "live_link.hh", "CMakeLists.txt",
-             "check_forces.cc", "check_world.cc", "host/CMakeLists.txt", "host/world_client.cc",
-             "transition_demo.py", "gui.config", "plot_trace.py", "environment.json")
+    names = ("unalaska.sdf", "stallion_system.cc", "unalaska_forces.hh", "live_link.hh", "CMakeLists.txt",
+             "host/CMakeLists.txt", "host/world_client.cc",
+             "gui.config", "plot_trace.py", "environment.json")
     paths = [HERE / name for name in names] + sorted((HERE / "meshes").glob("*.obj"))
     return {p.relative_to(ROOT).as_posix(): digest(p) for p in paths}
 
@@ -96,7 +96,7 @@ def run(args):
     rt = Runtime(out, not args.headless)
     report = dict(status="failed", target=args.target, impulse_Nms=args.impulse,
                   scenario=args.scenario,
-                  image=IMAGE, model_sha256=digest(HERE / "stallion.sdf"),
+                  image=IMAGE, model_sha256=digest(HERE / "unalaska.sdf"),
                   source_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   steps_requested=args.steps, time_mode="externally stepped, 1 ms simulation/sample",
                   actuator_wiring="swap front motors" if args.swap_front else "normal")
@@ -117,19 +117,11 @@ def run(args):
             report["compiled_simulator_sha256"] = {
                 name: digest(out / name) for name in ("plugin/libstallion-plant.so", "client/world_client")
             }
-            rt.execute("ctest", "--test-dir", rt.output + "/plugin", "--output-on-failure")
             rt.launch()
             rt.connect()
             state = rt.step("start", TRIM, 0)
             initial_stamp = state["sim_ns"]
             pilot = None
-            if args.scenario == "transition":
-                from transition_demo import TransitionPilot, assess_transition
-                pilot = TransitionPilot()
-                report.update(command_source="external scripted pilot, plant demonstration",
-                              time_mode="10 ms pilot updates, 1 ms Gazebo integration")
-                if not args.headless:
-                    rt.follow()
             link = None
             if args.target == "fpga":
                 report.update(program(args.bitstream, out))

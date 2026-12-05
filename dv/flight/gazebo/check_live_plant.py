@@ -15,9 +15,9 @@ import time
 from live_plant import COMMAND, LivePlant, ZERO
 from runtime import HERE, IMAGE, ROOT
 
-GROUND = (1000,1000,1000,1000,2000,1500,1500,1500,1500)
-SERVOS = (1000,1000,1000,1400,1600,1700,1300,1800,1200)
-LIFT = (1470,1470,1376,1000,2000,1500,1500,1500,1500)
+GROUND = (1000,1000,1000,1000,1500,1500,1500,1500,1500)
+SERVOS = (1000,1000,1000,1450,1800,1700,1300,1500,1500)
+LIFT = (1550,1550,1350,1000,1500,1500,1500,1500,1500)
 
 
 def commanded(t):
@@ -27,7 +27,7 @@ def commanded(t):
     if t < 2.5: return LIFT
     if t < 2.8: return None  # Frozen transport. No synthetic samples or off frame.
     if t < 4: return ZERO
-    return GROUND if t % 1 >= .1 else (*GROUND[:3], 1010, 1990, *GROUND[5:])
+    return GROUND if t % 1 >= .1 else (*GROUND[:3], 1010, 1510, *GROUND[5:])
 
 
 def stats(values):
@@ -148,8 +148,8 @@ def run(folder, seconds, gui):
     checks=dict(
         stationary_support=tick(supported,lambda s: abs(s["position"][2]-.1)<.003 and
                                 abs(s["accel"][2]-9.80665)<.05 and max(map(abs,s["gyro"]))<.005),
-        commanded_joints=tick(tilted,lambda s: min(s["tilt_rad"])>.55 and
-                        all(sign*value>.12 for sign,value in zip((-1,1,-1,1),s["joint_rad"][2:]))),
+        commanded_joints=tick(tilted,lambda s: s["tilt_rad"][0]>.55 and s["tilt_rad"][1]>.10 and
+                        all(sign*value>.12 for sign,value in zip((-1,1),s["joint_rad"][2:4]))),
         observed_takeoff=tick(lifting,lambda s:s["position"][2]>.65 and s["linear_velocity"][2]>1),
         stale_cutoff=tick(frozen,lambda s:s["link_stale"] and not s["output_enabled"] and
                          s["applied_pwm_seq"]==0 and s["pwm_us"]==list(ZERO)),
@@ -180,7 +180,7 @@ def run(folder, seconds, gui):
                 commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),
                 sources={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in
                         [HERE/n for n in ("live_link.hh","live_plant.py","check_live_plant.py",
-                                          "stallion.sdf","stallion_forces.hh","stallion_system.cc","runtime.py")]})
+                                          "unalaska.sdf","unalaska_forces.hh","stallion_system.cc","runtime.py")]})
     (folder/"result.json").write_text(json.dumps(result,indent=2)+"\n")
     print(json.dumps(result,indent=2))
     return all(checks.values())

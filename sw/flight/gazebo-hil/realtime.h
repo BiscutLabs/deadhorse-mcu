@@ -41,7 +41,7 @@ static unsigned vtol_active_flag;
 #include "altitude.h"
 #endif
 #ifdef GAZEBO_VTOL
-#include "vtol.h"
+#include "unalaska.h"
 #endif
 
 static void receiver_packet(void) {
@@ -283,7 +283,11 @@ static void update_actuators(void) {
         return;
     }
 #endif
+#ifdef GAZEBO_VTOL
+    unalaska_hover_step(&input,&controller,&out);
+#else
     control_step(&input,&controller,&out);
+#endif
 #ifdef GAZEBO_ALTITUDE
     alt.saturated=0;
     for (unsigned i=0;i<3;++i)

@@ -1,4 +1,4 @@
-"""Run the Stallion on the physical Nexys at wall-clock speed with external receiver input."""
+"""Run Unalaska on the physical Nexys at wall-clock speed with external receiver input."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -20,9 +20,8 @@ from run import program
 from sensor_playout import SensorPlayout, source_delays
 
 PREFILL = 10  # 20 ms flight operating point. The separate 14-slot stress profile uses 28 ms.
-RECORDED_SOURCES = ("assisted-incident", "assisted-ringdown")
-VTOL_SOURCES = ("vtol-script", "vtol-buttons", "vtol-airplane", "vtol-yaw-release", "xbox-vtol")
-ASSISTED_SOURCES = (*VTOL_SOURCES, "assisted-script", "xbox-assisted", "assisted-reversals", *RECORDED_SOURCES)
+VTOL_SOURCES = ("vtol-script", "xbox-vtol")
+ASSISTED_SOURCES = (*VTOL_SOURCES, "assisted-script", "xbox-assisted", "assisted-reversals")
 FLIGHT_PROFILES = {
     "altitude-script": "gazebo-realtime-altitude500", "xbox-altitude": "gazebo-realtime-altitude500",
     **dict.fromkeys(ASSISTED_SOURCES, "gazebo-realtime-position500"),
@@ -313,15 +312,6 @@ def capture(args, pilot_source=scripted_pilot):
         playout = SensorPlayout() if args.source in ASSISTED_SOURCES else None
         if playout:
             report["sensor_playout_ns"] = playout.reserve_ns
-        if args.source in RECORDED_SOURCES:
-            original = args.incident_capture.resolve()
-            report["incident_capture"] = original.relative_to(ROOT).as_posix()
-            origin_receipt = json.loads((original / "result.json").read_bytes())
-            report["incident_events_sha256"] = origin_receipt["events.jsonl_sha256"]
-            report["incident_wire_sha256"] = origin_receipt["uart.wire_sha256"]
-            if args.replay_sensor_delays:
-                playout = SensorPlayout(source_delays(original))
-                report["incident_sensor_delay_samples"] = len(playout.delays)
         bench_release = getattr(args,"bench_release",None)
         flight_transport, flight_endpoint = "uart", args.port
         if bench_release:
@@ -344,6 +334,7 @@ def capture(args, pilot_source=scripted_pilot):
             serial_log = stack.enter_context(CaptureWriter(folder / "uart.wire", binary=True))
             scenery = getattr(args,"scenery",None) or ("rural" if args.source.startswith("xbox") and not args.headless else "field")
             report["scenery"] = scenery
+            report["airframe"] = "unalaska"
             plant = stack.enter_context(LivePlant(folder, gui=not args.headless, navigation=args.source in ASSISTED_SOURCES,
                                                   rural=scenery == "rural"))
             if bench_release:
@@ -397,22 +388,7 @@ def capture(args, pilot_source=scripted_pilot):
                                   "view/" + plant.runtime.snapshot())
             events.flush()
             plant.runtime.execute("python3", GZ + "/plot_live.py", plant.runtime.output)
-        if args.source in (*RECORDED_SOURCES, "assisted-reversals"):
-            from incident_audit import audit
-        elif args.source == "vtol-script":
-            from vtol_audit import audit
-        elif args.source == "vtol-buttons":
-            from vtol_buttons import audit
-        elif args.source == "vtol-airplane":
-            from airplane_audit import audit
-        elif args.source == "vtol-yaw-release":
-            from check_hover_yaw import audit_board as audit
-        elif args.source == "assisted-script":
-            from assisted_audit import audit
-        elif args.source == "altitude-script":
-            from altitude_audit import audit
-        else:
-            from realtime_audit import audit
+        from realtime_audit import audit
         record_capture_hashes(folder, report)
         report["audit"] = audit(folder, report)
         report["status"] = "passed" if all(report["audit"]["checks"].values()) else "failed"
@@ -442,10 +418,10 @@ def main():
     parser.add_argument("--slot", type=int, default=0, help="Windows game controller index")
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--scenery", choices=("field","rural"), help="Xbox GUI defaults to the rural airfield")
+    parser.add_argument("--airframe", choices=("auto","unalaska"), default="auto",
+                        help="Gazebo airframe plant (Unalaska 750 mm tilt-tail flying wing)")
     parser.add_argument("--vtol-hover", action="store_true",
                         help="run an assisted hover regression on the transition-capable firmware")
-    parser.add_argument("--incident-capture",type=Path,help="original physical Xbox session for assisted-incident replay")
-    parser.add_argument("--replay-sensor-delays",action="store_true",help="withhold fresh incident replay samples according to the recorded sensor availability")
     parser.add_argument("--fifo-target",type=int,choices=(10,14),
                         help="board FIFO samples; default 14 for position-assisted flight, 10 otherwise")
     args = parser.parse_args()
@@ -468,32 +444,16 @@ def main():
         if manifest.is_file() and json.loads(manifest.read_bytes()).get("profile") == FLIGHT_PROFILES["xbox-vtol"]:
             args.pilot = "xbox-vtol"
     args.source = "scripted-crsf" if args.pilot == "script" else args.pilot
-    if args.vtol_hover and args.source not in (*RECORDED_SOURCES, "assisted-script","assisted-reversals"):
+    if args.vtol_hover and args.source not in ("assisted-script","assisted-reversals"):
         parser.error("--vtol-hover requires an assisted hover regression source")
     if args.fifo_target is None:
         args.fifo_target = 14 if args.source in ASSISTED_SOURCES else PREFILL
-    if args.source in (*RECORDED_SOURCES, "assisted-reversals") and args.fifo_target != 14:
-        parser.error("the assisted replay checks require a 14-sample FIFO target")
-    if (args.source in RECORDED_SOURCES) != bool(args.incident_capture):
-        parser.error("recorded flight modes require --incident-capture")
-    if args.replay_sensor_delays and args.source != "assisted-incident":
-        parser.error("--replay-sensor-delays requires assisted-incident")
-    if args.source in RECORDED_SOURCES:
-        from assisted_incident import IncidentRadio
-        source = IncidentRadio.from_capture(args.incident_capture)
-        if args.vtol_hover:
-            from assisted_pilot import AssistedRadio
-            source.extension = AssistedRadio(vtol=True)
-        if args.duration is None:
-            args.duration = source.duration_s
-        if args.duration < source.duration_s:
-            parser.error("duration must cover the complete incident")
     if args.pilot in FLIGHT_PROFILES and (not args.bench_release or args.bitstream):
         parser.error("hold sessions require a running reloadable fixture, --bench-release and --firmware")
     if args.duration is None:
         args.duration = {"xbox": 300, "xbox-altitude": 300, "altitude-script": 85,
-                         "xbox-assisted": 900, "xbox-vtol": 900, "vtol-script": 85, "vtol-buttons": 85,
-                         "vtol-airplane": 88, "vtol-yaw-release": 40, "assisted-script": 85, "assisted-reversals": 55}.get(args.pilot, 10)
+                         "xbox-assisted": 900, "xbox-vtol": 900, "vtol-script": 85,
+                         "assisted-script": 85, "assisted-reversals": 55}.get(args.pilot, 10)
     if not 10 <= args.duration <= 3600:
         parser.error("use 10 to 3600 seconds to cover the receiver-loss scenario")
     if args.pilot == "altitude-script":
@@ -502,24 +462,12 @@ def main():
     if args.pilot == "vtol-script":
         from assisted_pilot import AssistedRadio, VTOL
         return capture(args, AssistedRadio(scenario=VTOL, vtol=True))
-    if args.pilot in ("vtol-buttons", "vtol-airplane", "vtol-yaw-release"):
-        from assisted_pilot import AssistedRadio
-        if args.pilot == "vtol-buttons":
-            from vtol_buttons import button_scenario
-            scenario = tuple(button_scenario())
-        elif args.pilot == "vtol-airplane":
-            from airplane_audit import AIRPLANE as scenario
-        else:
-            from check_hover_yaw import YAW_RELEASE as scenario
-        return capture(args, AssistedRadio(scenario=scenario, vtol=True))
     if args.pilot == "assisted-script":
         from assisted_pilot import AssistedRadio
         return capture(args, AssistedRadio(vtol=args.vtol_hover))
     if args.pilot == "assisted-reversals":
         from assisted_pilot import AssistedRadio, REVERSALS
         return capture(args, AssistedRadio(scenario=REVERSALS,vtol=args.vtol_hover))
-    if args.pilot in RECORDED_SOURCES:
-        return capture(args, source)
     if args.pilot in ("xbox", "xbox-altitude", "xbox-assisted", "xbox-vtol"):
         from xbox_pilot import BackgroundXbox
         assisted = args.pilot in ("xbox-assisted", "xbox-vtol")

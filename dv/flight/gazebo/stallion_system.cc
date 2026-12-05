@@ -1,4 +1,4 @@
-#include "stallion_forces.hh"
+#include "unalaska_forces.hh"
 #include "live_link.hh"
 #include <mutex>
 #include <stdexcept>
@@ -24,11 +24,11 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
     gz::transport::Node node;
     gz::transport::Node::Publisher loadsPub;
     gz::sim::Link body;
-    std::array<gz::sim::Joint, 6> joints;
+    std::array<gz::sim::Joint, 4> joints;
     std::mutex mutex;
-    Pulses targets = Trim;
+    Pulses targets = unalaska::Trim;
     Vec wind;
-    Actuators actuators;
+    unalaska::Actuators actuators;
     double rollImpulse = 0;
     int jammedTilt = 0;
     bool ready = false;
@@ -82,16 +82,16 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
         if (settings->HasElement("live_port")) {
             live=std::make_unique<LiveLink>(settings->Get<unsigned>("live_port"),
                                 std::stoull(settings->Get<std::string>("session")),
-                                settings->HasElement("navigation") && settings->Get<bool>("navigation"));
-            targets=Parked;
+                                settings->HasElement("navigation") && settings->Get<bool>("navigation"),
+                                unalaska::Parked);
+            targets=unalaska::Parked;
             actuators.thrust.fill(0);
         }
         gz::sim::Model model(entity);
         body = gz::sim::Link(model.LinkByName(ecm, "body"));
-        if (!body.Valid(ecm)) throw std::runtime_error("Stallion body link missing");
+        if (!body.Valid(ecm)) throw std::runtime_error("Unalaska body link missing");
         body.EnableVelocityChecks(ecm);
-        const std::array<const char*,6> names{
-            "tilt_l", "tilt_r", "aileron_l", "aileron_r", "tail_l", "tail_r"};
+        const std::array<const char*,4> names{"tail_tilt", "tail_yaw", "elevon_l", "elevon_r"};
         for (size_t i = 0; i < joints.size(); ++i) {
             joints[i] = gz::sim::Joint(model.JointByName(ecm, names[i]));
             if (!joints[i].Valid(ecm)) throw std::runtime_error(std::string("Missing joint ") + names[i]);
@@ -102,17 +102,17 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
                 node.Advertise("/stallion/roll_impulse", &Plant::impulse, this) &&
                 node.Advertise("/stallion/wind", &Plant::setWind, this) &&
                 node.Advertise("/stallion/jam_tilt", &Plant::jam, this);
-        if (!ready) throw std::runtime_error("Stallion transport service already active");
+        if (!ready) throw std::runtime_error("Plant transport service already active");
         loadsPub = node.Advertise<gz::msgs::Float_V>("/stallion/loads");
     }
 
     void Reset(const gz::sim::UpdateInfo &, gz::sim::EntityComponentManager &) override {
         std::lock_guard lock(mutex);
-        targets = Trim;
-        actuators = Actuators{};
+        targets = unalaska::Trim;
+        actuators = unalaska::Actuators{};
         if (live) {
             live->reset();
-            targets=Parked;
+            targets=unalaska::Parked;
             actuators.thrust.fill(0);
         }
         rollImpulse = 0;
@@ -136,18 +136,17 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
         }
         omega = body.WorldAngularVelocity(ecm).value_or(Vec::Zero);
         Vec wing;
-        Wrench w = loads(actuators, orientation.RotateVectorReverse(air),
-                         orientation.RotateVectorReverse(omega), &wing);
+        Wrench w = unalaska::loads(actuators, orientation.RotateVectorReverse(air),
+                                   orientation.RotateVectorReverse(omega), &wing);
         wingVerticalForce = orientation.RotateVector(wing).Z();
         airSpeed = air.Length();
         w.torque.X() += impulse/dt;
         body.AddWorldWrench(ecm, orientation.RotateVector(w.force), orientation.RotateVector(w.torque));
         // The hinge frame Y follows the surface span. Negative angle puts the
-        // trailing edge down. Forward rotor tilt is positive about body Y.
+        // trailing edge down. Forward tail tilt is positive about body Y.
         for (size_t i = 0; i < joints.size(); ++i) {
-            joints[i].ResetPosition(ecm, {i < 2 ? actuators.angle[i] : -actuators.angle[i]});
-            // Servo holds the current rate-limited position against loads
-            // during this integration step, including a mechanically jammed hinge.
+            const double angle = actuators.angle[i];
+            joints[i].ResetPosition(ecm, {i < 2 ? angle : -angle});
             joints[i].SetVelocity(ecm, {0.0});
         }
     }

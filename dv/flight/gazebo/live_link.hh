@@ -20,10 +20,10 @@
 #include <gz/msgs/imu.pb.h>
 #include <gz/msgs/navsat.pb.h>
 #include <gz/transport/Node.hh>
-#include "stallion_forces.hh"
+#include "unalaska_forces.hh"
 
 namespace stallion {
-constexpr Pulses Parked{1000,1000,1000,1000,2000,1500,1500,1500,1500};
+constexpr Pulses Parked = unalaska::Parked;
 inline uint64_t rawNs() {
     timespec value{};
     clock_gettime(CLOCK_MONOTONIC_RAW, &value);
@@ -65,6 +65,7 @@ static_assert(sizeof(NavigationState)==286);
 class LiveLink {
     int fd = -1;
     uint64_t token, deadline = 0;
+    Pulses parked = Parked;
     uint64_t paceSeq = 0, paceAt = 0, viewSeq = 0;
     int fasterPpm = 0;
     sockaddr_in peer{};
@@ -197,7 +198,8 @@ class LiveLink {
         }
     }
   public:
-    LiveLink(uint16_t port,uint64_t session,bool navigation) : token(session), navigationAvailable(navigation) {
+    LiveLink(uint16_t port,uint64_t session,bool navigation,Pulses parkedPulses=Parked)
+        : token(session), parked(parkedPulses), navigationAvailable(navigation) {
         sockaddr_in address{};
         address.sin_family=AF_INET;
         address.sin_port=htons(port);
@@ -240,7 +242,7 @@ class LiveLink {
         }
         receive();
         stale=!receivedNs || rawNs()-receivedNs>=100000000;
-        Pulses output=Parked;
+        Pulses output=parked;
         if (enabled && !stale) std::copy_n(latest.pwm,9,output.begin());
         return output;
     }

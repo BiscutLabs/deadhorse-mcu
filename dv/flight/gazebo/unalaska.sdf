@@ -1,0 +1,108 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <world name="stallion_hil">
+    <gravity>0 0 -9.80665</gravity>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model><world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>0</latitude_deg><longitude_deg>0</longitude_deg><elevation>0</elevation><heading_deg>0</heading_deg>
+    </spherical_coordinates>
+    <physics name="fixed_step" type="ignored">
+      <max_step_size>0.001</max_step_size><real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-air-pressure-system" name="gz::sim::systems::AirPressure"/>
+    <plugin filename="gz-sim-magnetometer-system" name="gz::sim::systems::Magnetometer">
+      <use_units_gauss>false</use_units_gauss><use_earth_frame_ned>false</use_earth_frame_ned>
+    </plugin>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <scene><ambient>0.53 0.55 0.59 1</ambient><background>0.64 0.80 0.92 1</background><shadows>true</shadows></scene>
+    <light name="sun" type="directional">
+      <pose>0 0 12 0 0 0</pose><direction>-0.5 0.35 -1</direction>
+      <diffuse>0.97 0.94 0.84 1</diffuse><specular>0.22 0.22 0.22 1</specular><cast_shadows>true</cast_shadows>
+    </light>
+    <model name="field">
+      <static>true</static><link name="ground">
+        <collision name="plane"><geometry><plane><normal>0 0 1</normal><size>160 160</size></plane></geometry></collision>
+        <visual name="grass"><geometry><plane><normal>0 0 1</normal><size>640 320</size></plane></geometry>
+          <material><ambient>0.25 0.39 0.27 1</ambient><diffuse>0.30 0.46 0.32 1</diffuse></material></visual>
+        <visual name="test_pad"><pose>0 0 0.003 0 0 0</pose><geometry><box><size>6 6 0.006</size></box></geometry>
+          <material><ambient>0.25 0.28 0.30 1</ambient><diffuse>0.31 0.34 0.36 1</diffuse></material></visual>
+      </link>
+    </model>
+    <!-- Model name kept as "stallion" so GUI follow/track and topic routes stay unified. -->
+    <model name="stallion" canonical_link="body">
+      <pose>0 0 3 0 0 0</pose>
+      <link name="body">
+        <inertial><pose>0 0 0 0 0 0</pose><mass>1.367</mass><inertia>
+          <ixx>0.055</ixx><iyy>0.038</iyy><izz>0.085</izz></inertia></inertial>
+        <collision name="belly"><pose>-0.02 0 0.0 0 0 0</pose><geometry><box><size>0.44 0.24 0.08</size></box></geometry></collision>
+        <visual name="unalaska_skin"><geometry><mesh><uri>meshes/unalaska.obj</uri></mesh></geometry>
+          <material><ambient>0.74 0.78 0.80 1</ambient><diffuse>0.86 0.89 0.91 1</diffuse><specular>0.18 0.18 0.18 1</specular></material></visual>
+        <visual name="port_winglet_marker"><pose>-0.16 0.376 0.105 0 0 0</pose><geometry><box><size>0.11 0.012 0.022</size></box></geometry>
+          <material><diffuse>0.92 0.22 0.10 1</diffuse></material></visual>
+        <visual name="starboard_winglet_marker"><pose>-0.16 -0.376 0.105 0 0 0</pose><geometry><box><size>0.11 0.012 0.022</size></box></geometry>
+          <material><diffuse>0.12 0.72 0.32 1</diffuse></material></visual>
+        <visual name="ventral_fin"><pose>-0.20 0 -0.056 0 0 0</pose><geometry><box><size>0.11 0.008 0.058</size></box></geometry>
+          <material><ambient>0.15 0.24 0.30 1</ambient><diffuse>0.18 0.30 0.38 1</diffuse></material></visual>
+        <!-- Approximate nose carbon cross-tube and fixed upward front lift motors -->
+        <visual name="nose_carbon_tube"><pose>0.136 0 0.012 1.5707963 0 0</pose><geometry><cylinder><radius>0.006</radius><length>0.51</length></cylinder></geometry>
+          <material><ambient>0.10 0.10 0.12 1</ambient><diffuse>0.14 0.14 0.16 1</diffuse></material></visual>
+        <visual name="front_left_mount"><pose>0.136 0.250 0.024 0 0 0</pose><geometry><cylinder><radius>0.018</radius><length>0.032</length></cylinder></geometry>
+          <material><diffuse>0.95 0.48 0.08 1</diffuse></material></visual>
+        <visual name="front_left_prop"><pose>0.136 0.250 0.044 0 0 0.35</pose><geometry><ellipsoid><radii>0.102 0.012 0.004</radii></ellipsoid></geometry>
+          <material><diffuse>0.10 0.10 0.11 1</diffuse></material></visual>
+        <visual name="front_right_mount"><pose>0.136 -0.250 0.024 0 0 0</pose><geometry><cylinder><radius>0.018</radius><length>0.032</length></cylinder></geometry>
+          <material><diffuse>0.95 0.48 0.08 1</diffuse></material></visual>
+        <visual name="front_right_prop"><pose>0.136 -0.250 0.044 0 0 -0.35</pose><geometry><ellipsoid><radii>0.102 0.012 0.004</radii></ellipsoid></geometry>
+          <material><diffuse>0.10 0.10 0.11 1</diffuse></material></visual>
+        <!-- Approximate rear carbon tail boom -->
+        <visual name="rear_carbon_rod"><pose>-0.282 0 0.010 0 1.5707963 0</pose><geometry><cylinder><radius>0.006</radius><length>0.095</length></cylinder></geometry>
+          <material><ambient>0.10 0.10 0.12 1</ambient><diffuse>0.14 0.14 0.16 1</diffuse></material></visual>
+        <sensor name="bmi_peer_source" type="imu"><always_on>true</always_on><update_rate>1000</update_rate>
+          <topic>/stallion/imu</topic></sensor>
+        <sensor name="pressure_source" type="air_pressure"><always_on>true</always_on><update_rate>50</update_rate>
+          <topic>/stallion/pressure</topic></sensor>
+        <sensor name="compass_source" type="magnetometer"><always_on>true</always_on><update_rate>100</update_rate>
+          <topic>/stallion/mag</topic></sensor>
+        <sensor name="gnss_source" type="navsat"><always_on>true</always_on><update_rate>10</update_rate>
+          <topic>/stallion/gnss</topic></sensor>
+      </link>
+      <!-- Pivoting rear tail motor: pitch tilt (0=UP hover -> 90deg=pusher), carrying lateral yaw swivel -->
+      <link name="tail_tilt_link"><pose>-0.324 0 0.010 0 0 0</pose>
+        <inertial><mass>0.001</mass><inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia></inertial>
+        <visual name="gimbal_yoke"><geometry><box><size>0.020 0.028 0.016</size></box></geometry>
+          <material><diffuse>0.22 0.24 0.28 1</diffuse></material></visual>
+      </link>
+      <link name="tail_pod"><pose>-0.324 0 0.010 0 0 0</pose>
+        <inertial><mass>0.001</mass><inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia></inertial>
+        <visual name="housing"><pose>0 0 0.014 0 0 0</pose><geometry><cylinder><radius>0.018</radius><length>0.032</length></cylinder></geometry>
+          <material><diffuse>0.96 0.45 0.08 1</diffuse></material></visual>
+        <visual name="prop"><pose>0 0 0.034 0 0 0.45</pose><geometry><ellipsoid><radii>0.102 0.012 0.004</radii></ellipsoid></geometry>
+          <material><diffuse>0.09 0.10 0.11 1</diffuse></material></visual>
+      </link>
+      <!-- Articulated left and right elevons along the CAD hinge line -->
+      <link name="elevon_l_link"><pose>-0.136 0.200 -0.016 0 0 -0.38</pose>
+        <inertial><mass>0.001</mass><inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia></inertial>
+        <visual name="surface"><pose>-0.025 0 0 0 0 0</pose><geometry><box><size>0.050 0.138 0.008</size></box></geometry>
+          <material><diffuse>0.22 0.42 0.56 1</diffuse></material></visual>
+      </link>
+      <link name="elevon_r_link"><pose>-0.136 -0.200 -0.016 0 0 0.38</pose>
+        <inertial><mass>0.001</mass><inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia></inertial>
+        <visual name="surface"><pose>-0.025 0 0 0 0 0</pose><geometry><box><size>0.050 0.138 0.008</size></box></geometry>
+          <material><diffuse>0.22 0.42 0.56 1</diffuse></material></visual>
+      </link>
+      <joint name="tail_tilt" type="revolute"><parent>body</parent><child>tail_tilt_link</child><axis><xyz>0 1 0</xyz><limit><lower>0</lower><upper>1.5708</upper></limit></axis></joint>
+      <joint name="tail_yaw" type="revolute"><parent>tail_tilt_link</parent><child>tail_pod</child><axis><xyz>1 0 0</xyz><limit><lower>-0.262</lower><upper>0.262</upper></limit></axis></joint>
+      <joint name="elevon_l" type="revolute"><parent>body</parent><child>elevon_l_link</child><axis><xyz>0 1 0</xyz><limit><lower>-0.437</lower><upper>0.437</upper></limit></axis></joint>
+      <joint name="elevon_r" type="revolute"><parent>body</parent><child>elevon_r_link</child><axis><xyz>0 1 0</xyz><limit><lower>-0.437</lower><upper>0.437</upper></limit></axis></joint>
+      <plugin filename="libstallion-plant.so" name="stallion::Plant"><airframe>unalaska</airframe></plugin>
+      <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+        <dimensions>3</dimensions><odom_publish_frequency>1000</odom_publish_frequency>
+        <odom_topic>/stallion/odometry</odom_topic><odom_frame>world</odom_frame><robot_base_frame>body</robot_base_frame>
+      </plugin>
+    </model>
+  </world>
+</sdf>

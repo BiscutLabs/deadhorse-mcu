@@ -43,11 +43,11 @@ def run(model, firmware, out, report):
         if len(seq)<(end-start)//4000-2:
             raise ValueError("incomplete physical PWM coverage")
         return seq
-    for ch,us in ((2,1000),(3,2000),(4,1000)):
+    for ch,us in ((0,1000),(1,1000),(3,2000),(4,1500)):
         if set(widths(ch,2140000,2335000))!={us}:
-            raise ValueError("wing-borne overspeed must retain forward hinges and idle aft rotor")
-    if min(widths(2,2390000,2550000))<=1000:
-        raise ValueError("aft motor did not restart on reverse request")
+            raise ValueError("wing-borne overspeed must lock tail pusher and idle front lift rotors")
+    if min(widths(0,2390000,2550000))<=1000:
+        raise ValueError("front lift motor did not restart on reverse request")
     with (out/"events.csv").open() as f:
         events=list(csv.DictReader(f))
     oe=[(int(e["time_us"]),int(e["value"])) for e in events if e["kind"]=="oe"]
