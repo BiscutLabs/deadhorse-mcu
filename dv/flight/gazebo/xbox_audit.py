@@ -47,12 +47,14 @@ def demands(raw, profile):
 
 class XboxReports:
     """Decode original report bytes/fields, independently of the live mapper."""
-    def __init__(self, source, button_events=False):
+    def __init__(self, source, button_events=False, bumper_yaw=False, acro=False):
         check(source in ("xbox", "xbox-assisted", "xbox-vtol", "xbox-replay"), "unknown Xbox source")
         self.live = source != "xbox-replay"
         self.assisted = source in ("xbox-assisted", "xbox-vtol")
         self.vtol = source == "xbox-vtol"
         self.button_events = button_events
+        self.bumper_yaw = bumper_yaw
+        self.acro = acro
         self.previous_y, self.forward_requested = None, False
         self.slot = None
         self.previous_a = None
@@ -185,7 +187,8 @@ class XboxReports:
             # XInput reports separate triggers; WinMM cannot be used to qualify this arming gesture.
             a = bool(buttons & 0x1000)
             low = lt <= 10 and rt <= 10
-            sticks = [signed_xinput(lx), signed_xinput(ly), -1, -signed_xinput(rx)]
+            yaw_axis = float(bool(buttons & 0x0100)) - float(bool(buttons & 0x0200)) if self.bumper_yaw else -signed_xinput(rx)
+            sticks = [signed_xinput(lx), signed_xinput(ly), -1, yaw_axis]
             vertical = ((rt if rt > 10 else 0) - (lt if lt > 10 else 0)) / 255
         else:
             sticks,a,low=demands(raw,profile)
@@ -198,7 +201,7 @@ class XboxReports:
             channels[5:7] = [1811,channel(vertical)]
             if self.vtol:
                 if self.button_events:
-                    channels[5] = 1760
+                    channels[5] = 1680 if self.acro else 1760
                 y = bool(raw[1] & 0x8000)
                 if not self.armed:
                     self.forward_requested = False

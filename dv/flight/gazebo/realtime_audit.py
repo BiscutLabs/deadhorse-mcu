@@ -168,7 +168,9 @@ def audit(folder, meta):
     prior_gnss = (None, GNSS_EMPTY, 0)
     require(assisted or source in ("xbox","xbox-replay","scripted-crsf","altitude-script","xbox-altitude"), "unrecognized pilot source")
     xbox = XboxReports("xbox" if source == "xbox-altitude" else source,
-                       meta.get("y_button_events", False)) if source in ("xbox","xbox-replay","xbox-altitude","xbox-assisted","xbox-vtol") else None
+                       meta.get("y_button_events", False),
+                       meta.get("bumper_yaw", False),
+                       meta.get("vtol_acro", False)) if source in ("xbox","xbox-replay","xbox-altitude","xbox-assisted","xbox-vtol") else None
     outputs = XboxOutputs(meta["initial"]["time_us"]) if xbox else None
     active_stick_seen = False
     recent_ages = deque(maxlen=500)

@@ -106,3 +106,59 @@ class AssistedPilotTest(unittest.TestCase):
         self.assertEqual(send(sensors(t=500000000)), [1074,999,1074,994,2])
         self.radio.gnss_counter = 2047
         self.assertEqual(send(sensors(t=600000000)), [1074,999,1074,994,1])
+
+    def test_bumper_yaw_acro_channel_and_camera_orbit(self):
+        import math
+        from realtime import CameraOrbit
+        from xbox_audit import XboxReports
+
+        self.radio = AssistedRadio(
+            XboxPilot(reader=self.reader, assisted=True, vtol=True, bumper_yaw=True, acro=True),
+            vtol=True,
+        )
+        self.sample()
+        neutral = self.sample(buttons=0x1000)
+        self.assertEqual(neutral[4], 1811)
+        self.assertEqual(neutral[5], 1680)
+        self.assertEqual(neutral[3], 992)
+        # LB yaws left (+1 -> 1811), RB yaws right (-1 -> 172), both cancel, right stick does not yaw.
+        self.assertEqual(self.sample(buttons=0x0100)[3], 1811)
+        self.assertEqual(self.sample(buttons=0x0200)[3], 172)
+        self.assertEqual(self.sample(buttons=0x0300)[3], 992)
+        self.assertEqual(self.sample(rx=32767, ry=-32768)[3], 992)
+
+        # Independent XboxReports audit agrees on bumper_yaw + acro channel.
+        oracle = XboxReports("xbox-vtol", button_events=True, bumper_yaw=True, acro=True)
+        ident = dict(slot=0, vid=0x045e, pid=0x02e0, axes=5, buttons=16, type=1, subtype=1,
+                     winmm_slot=0, xinput_slot=0,
+                     raw_path=r"\\?\HID#{00001124-0000-1000-8000-00805F9B34FB}&VID_045E&PID_02E0&IG_00#test")
+        self.reader.identity = ident
+        self.radio = AssistedRadio(
+            XboxPilot(reader=self.reader, assisted=True, vtol=True, bumper_yaw=True, acro=True),
+            vtol=True,
+        )
+        for seq, buttons in enumerate((0, 0x1000, 0x0100, 0x0200), 1):
+            self.sample(buttons=buttons)
+            r = dict(self.radio.last_reading, identity=ident,
+                     host_ns=1_000_000_000 + seq*20_000_000, read_ns=1_000_000_000 + seq*20_000_000,
+                     poll_seq=seq, poll_started_ns=1_000_000_000 + seq*20_000_000 - 200_000,
+                     poll_finished_ns=1_000_000_000 + seq*20_000_000 - 100_000,
+                     poll_age_ns=200_000, max_age_ns=40_000_000, expired=False, interlock_cut=None)
+            oracle.poll(dict(reading=r, host_ns=r["host_ns"]-1, poll_end_ns=r["host_ns"],
+                             flight_s=0, next_radio_seq=seq))
+            oracle.pending = None
+            oracle.frames += 1
+
+        # CameraOrbit rotates azimuth/elevation on right stick and snaps behind heading on R3.
+        orbit = CameraOrbit((-2.7, -1.25, 0.41))
+        az0, el0 = orbit.azimuth, orbit.elevation
+        state = {"quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}
+        self.assertIsNone(orbit.update({"valid": True, "profile": XINPUT, "raw": [1, 0, 0, 0, 0, 0, 0, 0]}, state, 0.02))
+        moved = orbit.update({"valid": True, "profile": XINPUT, "raw": [2, 0, 0, 0, 0, 0, 32767, 32767]}, state, 0.05)
+        self.assertIsNotNone(moved)
+        self.assertLess(orbit.azimuth, az0)
+        self.assertLess(orbit.elevation, el0)
+        snapped = orbit.update({"valid": True, "profile": XINPUT, "raw": [3, 0x0080, 0, 0, 0, 0, 0, 0]}, state, 0.02)
+        self.assertIsNotNone(snapped)
+        self.assertAlmostEqual(snapped[0], -orbit.radius * math.cos(math.radians(10.)), places=4)
+        self.assertAlmostEqual(snapped[1], 0.0, places=4)

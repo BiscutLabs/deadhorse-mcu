@@ -74,7 +74,11 @@ static void altitude_receiver(uint32_t stamp) {
     /* Locally 1/(1.225 kg/m^3 * 9.80665 m/s^2) = 0.08324 m/Pa.
      * 341 is that gain in Q16 per 1/16 Pa. This bench uses a sea-level atmosphere. */
     int32_t delta=alt.datum-pressure;
+#ifdef GAZEBO_VTOL
+    if (delta < -3900 || delta > 60000) return; /* up to ~312 m AGL for VTOL aerobatics */
+#else
     if (delta < -3900 || delta > 3900) return; /* local envelope approximately +/-20 m */
+#endif
     num z=delta*341;
     if (alt.needs_pad) {
         /* Preserve the original pad pressure. An in-air interruption cannot redefine zero.
@@ -89,7 +93,12 @@ static void altitude_receiver(uint32_t stamp) {
         if (++alt.pad_samples<4) return;
         alt.z=z; alt.v=alt.bias=alt.rate=0; alt.needs_pad=0;
     }
+#ifdef GAZEBO_VTOL
+    num gate = vtol_active_flag ? N(6) : N(.85);
+    if (z-alt.z>gate || z-alt.z < -gate) return;
+#else
     if (z-alt.z>N(.85) || z-alt.z < -N(.85)) return;
+#endif
     accept_pressure_counter(counter,stamp);
     alt.measured=z; alt.observation=1; alt.sample_time=stamp;
 }
@@ -132,9 +141,17 @@ static void altitude_control(uint32_t stamp) {
     num ry=2*(MUL(q[2],q[3])+MUL(q[0],q[1]));
     num rz=N(1)-2*(MUL(q[1],q[1])+MUL(q[2],q[2]));
     int32_t counts=(int32_t)((P64(rx,input.accel[0])+P64(ry,input.accel[1])+P64(rz,input.accel[2]))>>16);
+#ifdef GAZEBO_VTOL
+    num acc_lim = vtol_active_flag ? N(40) : N(18);
+    num v_lim = vtol_active_flag ? N(40) : N(6);
+    num acceleration=CLAMP((counts-2048)*314,-acc_lim,acc_lim); /* 9.80665 * 65536 / 2048 */
+    alt.z=CLAMP(alt.z+MUL(alt.v,dt),-N(22),N(300));
+    alt.v=CLAMP(alt.v+MUL(acceleration-alt.bias,dt),-v_lim,v_lim);
+#else
     num acceleration=CLAMP((counts-2048)*314,-N(18),N(18)); /* 9.80665 * 65536 / 2048 */
     alt.z=CLAMP(alt.z+MUL(alt.v,dt),-N(22),N(22));
     alt.v=CLAMP(alt.v+MUL(acceleration-alt.bias,dt),-N(6),N(6));
+#endif
     if (alt.observation) {
         num innovation=alt.measured-alt.z;
         alt.z+=MUL(N(.22),innovation);
@@ -188,7 +205,9 @@ static void altitude_control(uint32_t stamp) {
     num demanded=(alt_mode==ALT_HOLD && !centered) ?
         CLAMP(((int)stick[6]-RC_MID)*80,-N(1),N(1)) : 0;
     alt.rate+=CLAMP(demanded-alt.rate,-dt,dt); /* maximum 1 m/s^2 */
-#ifdef GAZEBO_POSITION
+#ifdef GAZEBO_VTOL
+    alt.target=CLAMP(alt.target+MUL(alt.rate,dt),0,N(250));
+#elif defined(GAZEBO_POSITION)
     /* A target below the simulated pad would have to unwind before the
      * next climb could build lift following a long descent at ground level. */
     alt.target=CLAMP(alt.target+MUL(alt.rate,dt),0,N(19));

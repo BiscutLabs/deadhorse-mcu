@@ -34,13 +34,13 @@ Xbox flights open on a rural airfield with a marked home pad and recovery cross,
 
 The countryside extends 2.4 km in every cardinal direction from the home pad. The rural GUI sizes its window for the display and records the OpenGL adapter reported by Ogre in `display.json`. On Windows the launcher uses WSLg Direct3D 12 through GLX when available. The airborne screenshot records the actual 3D viewport size.
 
-The transition-capable firmware uses the `xbox-vtol` pilot source. The existing `xbox-assisted` launch command also selects this mapping when given a VTOL image. With the sticks centered and both triggers released, press A to arm. In hover, RT climbs, LT descends, the left stick moves horizontally and the right stick yaws. From settled hover at least 3 m above the pad, tap Y to convert. If a low-altitude press is declined, climb and settle, then tap Y once. The MCU interprets the next press using its current mode.
+The transition-capable firmware uses the `xbox-vtol` pilot source. The existing `xbox-assisted` launch command also selects this mapping when given a VTOL image. With the sticks centered and both triggers released, press A to arm. In hover, RT climbs, LT descends, the left stick moves horizontally, LB/RB yaw left/right, and the right stick orbits the Gazebo chase camera (click R3 to snap behind the aircraft). From settled hover at least 3 m above the pad, tap Y to convert. If a low-altitude press is declined, climb and settle, then tap Y once. The MCU interprets the next press using its current mode.
 
 The Windows sampler runs in its own process and targets one controller read every 5 ms using a high-resolution timer. A stale reading at 40 ms, a disconnect or a controller identity change clears the arm latch. After fresh input returns, release both triggers and tap A again to rearm. The flight capture records the poll timestamps and the event that cleared the latch.
 
 When sharing WSL with a CPU-intensive job, put the logical CPU range allocated to Gazebo in `build/flight/F07/gazebo-cpuset.txt` (for example, `0-9`). The launcher confines its container to those CPUs. Set `GAZEBO_HIL_CPUSET` to override the local file for one run. The run's `cpu-affinity.json` records the resulting server and GUI assignments.
 
-In established wing-borne flight, move the left stick sideways to bank. Pull it back to raise the nose and climb, or push forward to lower the nose and descend. Center it to roll level and resume trimmed flight at the resulting height. Tap Y to return to hover. Height hold resumes near the altitude where the return begins. B disarms in either mode. The physical rear-motor pulse, measured hinge angles and wing load show when the aircraft reaches wing-borne flight.
+During forward transition, stick authority engages as soon as forward speed reaches 8 m/s. In wing-borne flight, the left stick commands unconstrained 3D roll and pitch rates (capable of inverted flight, full vertical climbs and loops), LB/RB command rudder yaw, RT boosts forward thrust up to full power and LT reduces thrust toward idle (with hands-off 1g trajectory trim when sticks are centered). Tap Y from any attitude to roll upright, decelerate and return to hover near the current altitude. B disarms in either mode. The physical rear-motor pulse, measured hinge angles and wing load show when the aircraft reaches wing-borne flight.
 
 The headless `vtol-script` scenario requests the same two modes using external receiver frames. It captures the measured actuator pins and drives the Gazebo plant from those pulses. `assisted-ringdown --incident-capture <original-xbox-capture>` replays the original pilot inputs and checks the measured attitude after stick release. Use `--vtol-hover` when running an assisted hover regression on the transition-capable image.
 
@@ -55,7 +55,8 @@ Use `realtime.py --pilot xbox-assisted --bench-release <release.json> --firmware
 | A, both triggers released | Arm on the pad. The motors stay at idle until a deliberate climb command. |
 | RT / LT | Squeeze RT to climb, LT to descend. Releasing both brakes vertical motion and holds the resulting height. Equal trigger travel cancels. |
 | Left stick | Move forward, back, left or right relative to the aircraft's heading. Center it to brake and hold the stopping position. |
-| Right stick left/right | Rotate left/right. Center it to hold heading. Up/down has no assignment. |
+| LB / RB | Yaw left / right in hover; rudder left / right in fixed-wing flight. |
+| Right stick / R3 | Orbit the Gazebo chase camera angle; click R3 to snap behind the aircraft heading. |
 | B | Disarm immediately. |
 
 The MCU calculates attitude, collective and horizontal corrections. Gazebo supplies independent GNSS and pressure observations over the bench receiver and IMU samples through SPI. The airframe starts with its nose pointing east. With center sticks the controller can tilt briefly to brake or correct drift. The position and speed limits of the simulated GNSS receiver are documented in the [live protocol](live.md).

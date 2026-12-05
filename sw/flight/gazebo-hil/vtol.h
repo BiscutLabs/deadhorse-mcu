@@ -1,15 +1,16 @@
 /* Optional external Gazebo bench profile. GNSS ground track is the only speed observation. */
 void vtol_observe(const inputs_t *in,state_t *s);
 static struct {
-    unsigned active, request, high, valid, supported, phase, pilot_active;
+    unsigned active, request, high, valid, supported, phase, pilot_active, acro;
     uint32_t last, support_since, settled_since;
     float speed_ref, speed_i, course_x, course_y, last_speed, incidence_trim;
+    float pitch_i, roll_i;
     outputs_t out;
 } wing;
 
 /* On the Xbox link both transitions of CH3 mean one button press. An
  * absolute-mode receiver continues to use ordinary low/high switch levels. */
-enum { XBOX_BUTTON_CHANNEL = 1760, RETURN_RETRY_US = 3000000 };
+enum { XBOX_BUTTON_CHANNEL = 1760, XBOX_ACRO_CHANNEL = 1680, RETURN_RETRY_US = 3000000 };
 static unsigned button_stream, pending_press;
 static uint32_t pending_since;
 
@@ -29,17 +30,20 @@ static const wing_trim trim[]={
 };
 
 static float bound(float x,float lo,float hi) { return x<lo?lo:x>hi?hi:x; }
+static float expo(float x,float k) { return x*((1.f-k)+k*x*x); }
 static float from_q16(num x) { return x*(1.f/65536.f); }
 static void vtol_disarm(void) {
     button_stream=pending_press=0;
-    wing.active=wing.request=wing.valid=wing.high=0;
+    wing.active=wing.request=wing.valid=wing.high=wing.acro=0;
     wing.supported=wing.support_since=wing.pilot_active=0;
     wing.settled_since=wing.phase=0;
+    wing.pitch_i=wing.roll_i=0;
+    vtol_active_flag=0;
     controller.p.mah_kp=N(.06);
 }
 
 static void vtol_receiver(uint32_t stamp) {
-    unsigned buttons=stick[5]==XBOX_BUTTON_CHANNEL;
+    unsigned buttons=stick[5]==XBOX_BUTTON_CHANNEL || stick[5]==XBOX_ACRO_CHANNEL;
     if (stick[2]>=600 && stick[2]<=1400) { pending_press=0; return; }
     unsigned high=stick[2]>1400;
     if (buttons!=button_stream) {
@@ -93,12 +97,15 @@ static void vtol_receiver(uint32_t stamp) {
     if (__builtin_fabsf(from_q16(nav.pos[0])+wing.course_x*190)>970 ||
         __builtin_fabsf(from_q16(nav.pos[1])+wing.course_y*190)>970) return;
     wing.request=wing.active=1; wing.valid=0;
+    wing.acro=stick[5]==XBOX_ACRO_CHANNEL;
+    vtol_active_flag=1;
     wing.supported=wing.support_since=0;
     wing.settled_since=wing.phase=0;
+    wing.pitch_i=wing.roll_i=0;
     /* During sustained longitudinal acceleration the IMU observes specific force.
      * The simulator's bias-free gyro can propagate the established attitude. */
     controller.p.mah_kp=0;
-    wing.speed_ref=wing.speed_i=0; wing.last=stamp-20000;
+    wing.speed_ref=wing.speed_i=0; wing.last=stamp-(wing.acro?10000u:20000u);
     wing.incidence_trim=0;
     wing.last_speed=0;
     forget_horizontal();
@@ -120,17 +127,74 @@ static uint16_t motor_count(float delta) {
  * Only the final stage publishes. The sensor and emergency supervisors run
  * on every release, including the intervening frames. */
 static struct {
-    float dt,u,ax,speed,wx,wz,rear,pitch_trim,flap,tail;
+    float dt,u,u_body,ax,speed,wx,wz,rear,pitch_trim,flap,tail;
     float pitch,pitch_sp,gy,share,rm,ym,az,pm;
     float bank_command, pitch_command;
+    float roll_us, pitch_us, yaw_us, flap_us, tv_us, front_x;
+    unsigned acro_fw, acro_early, recovering;
 } guidance;
 
 static void vtol_speed(uint32_t stamp) {
-    if (stamp-wing.last<20000) return;
-    float dt=bound((stamp-wing.last)*1.e-6f,.016f,.032f);
+    uint32_t period=wing.acro ? 10000u : 20000u;
+    if (stamp-wing.last<period) return;
+    float dt=bound((stamp-wing.last)*1.e-6f,wing.acro?.006f:.016f,.032f);
     wing.last=stamp;
     int fresh=position_healthy(stamp);
-    float u=from_q16(nav.vel[0])*wing.course_x+from_q16(nav.vel[1])*wing.course_y;
+    float vx=from_q16(nav.vel[0]), vy=from_q16(nav.vel[1]), vz=from_q16(alt.v);
+    float qw=controller.q[0]*(1.f/1073741824.f), qx=controller.q[1]*(1.f/1073741824.f);
+    float qy=controller.q[2]*(1.f/1073741824.f), qz=controller.q[3]*(1.f/1073741824.f);
+    float bx_x=1-2*(qy*qy+qz*qz), bx_y=2*(qx*qy+qw*qz), bx_z=2*(qx*qz-qw*qy);
+    float bz_z=1-2*(qx*qx+qy*qy);
+    float u_body=vx*bx_x+vy*bx_y+vz*bx_z;
+    float u=vx*wing.course_x+vy*wing.course_y;
+    if (wing.acro) {
+        if (fresh) wing.last_speed=wing.request ? u_body : u;
+        else if (wing.supported && wing.request && wing.last_speed>=20.f && stamp-nav.time<2500000) {
+            /* Brief horizontal overspeed (>25.5 m/s wide-GNSS ceiling) in a
+             * dive or boost: coast airspeed estimate instead of aborting. */
+            u_body=u=wing.last_speed;
+        } else {
+            wing.last_speed=bound(wing.last_speed-1.6f*dt,0,35);
+            u_body=u=wing.last_speed;
+        }
+        int gnss_lost=!fresh && (!wing.supported || wing.last_speed<20.f || stamp-nav.time>=2500000);
+        if (gnss_lost || alt.z>N(260) ||
+            __builtin_fabsf(from_q16(nav.pos[0])+120*bx_x)>995 ||
+            __builtin_fabsf(from_q16(nav.pos[1])+120*bx_y)>995) wing.request=0;
+        guidance.recovering=0;
+        if (!wing.request && (wing.supported || wing.pilot_active)) {
+            if ((bz_z<.75f || __builtin_fabsf(bx_z)>.45f) && u_body>10.f) {
+                guidance.recovering=1;
+            } else {
+                float hnorm=__builtin_sqrtf(bx_x*bx_x+bx_y*bx_y);
+                if (hnorm>.2f) { wing.course_x=bx_x/hnorm; wing.course_y=bx_y/hnorm; }
+                u=vx*wing.course_x+vy*wing.course_y;
+                alt.target=CLAMP(alt.z,N(1.5),N(250)); alt.rate=0;
+                wing.speed_ref=bound(u,0.f,22.f);
+                wing.supported=wing.support_since=wing.pilot_active=0;
+                wing.pitch_i=wing.roll_i=0;
+            }
+        }
+        float end=wing.request ? 22.f : 0.f;
+        float braking_limit=bound(.30f+.68f*wing.speed_ref,.30f,1.6f);
+        float accel_limit=wing.request ? 3.5f : 1.75f;
+        float slew=bound((end-wing.speed_ref)/dt,-braking_limit,accel_limit);
+        wing.speed_ref+=slew*dt;
+        float speed_meas=wing.request ? u_body : u;
+        float err=wing.speed_ref-speed_meas;
+        wing.speed_i=bound(wing.speed_i+.18f*dt*err,-.6f,.6f);
+        float ax=bound(slew+1.05f*err+wing.speed_i,-3.f,5.f);
+        float speed=bound(speed_meas,0,23.99f);
+        unsigned i=(unsigned)(speed*.5f);
+        float f=speed*.5f-i;
+#define TRIM(field) (trim[i].field+f*(trim[i+1].field-trim[i].field))
+        guidance.wx=TRIM(x); guidance.wz=TRIM(z); guidance.rear=TRIM(rear);
+        guidance.pitch_trim=TRIM(pitch); guidance.flap=TRIM(flap); guidance.tail=TRIM(tail);
+#undef TRIM
+        guidance.dt=dt; guidance.u=u; guidance.u_body=u_body; guidance.ax=ax; guidance.speed=speed;
+        wing.phase=1;
+        return;
+    }
     if (fresh) wing.last_speed=u;
     else {
         /* Land the conversion schedule back at vertical pods in bounded time
@@ -157,9 +221,10 @@ static void vtol_speed(uint32_t stamp) {
     float wx=TRIM(x),wz=TRIM(z),rear=TRIM(rear),pitch_trim=TRIM(pitch);
     float flap=TRIM(flap),tail=TRIM(tail);
 #undef TRIM
-    guidance.dt=dt; guidance.u=u; guidance.ax=ax; guidance.speed=speed;
+    guidance.dt=dt; guidance.u=u; guidance.u_body=u_body; guidance.ax=ax; guidance.speed=speed;
     guidance.wx=wx; guidance.wz=wz; guidance.rear=rear;
     guidance.pitch_trim=pitch_trim; guidance.flap=flap; guidance.tail=tail;
+    guidance.acro_fw=guidance.acro_early=guidance.recovering=0;
     wing.phase=1;
 }
 
@@ -171,6 +236,132 @@ static void vtol_attitude(uint32_t stamp) {
     float qy=controller.q[2]*(1.f/1073741824.f),qz=controller.q[3]*(1.f/1073741824.f);
     float pitch=2*(qw*qy-qx*qz),roll=2*(qw*qx+qy*qz);
     float cy=1-2*(qy*qy+qz*qz),sy=2*(qx*qy+qw*qz);
+    float gx=.00106423f*input.gyro[0],gy=.00106423f*input.gyro[1],gz=.00106423f*input.gyro[2];
+    float bx_z=2*(qx*qz-qw*qy), by_z=2*(qy*qz+qw*qx), bz_z=1-2*(qx*qx+qy*qy);
+    guidance.acro_fw=guidance.acro_early=0;
+    if (wing.acro) {
+        float u_body=guidance.u_body;
+        if (guidance.recovering) {
+            /* Roll upright and level pitch using aero surfaces before starting
+             * the hover-conversion deceleration. Works from inverted or vertical. */
+            float roll_err=bz_z<0.f ? (by_z>=0.f ? -1.5f : 1.5f) : -by_z;
+            float p_sp=bound(3.5f*roll_err,-4.f,4.f);
+            float q_sp=bound(3.0f*bx_z,-2.5f,2.5f);
+            float v_eff=bound(u_body,8.f,40.f), q_eff=v_eff*v_eff;
+            guidance.roll_us=bound((20000.f*(p_sp-gx)+740.f*v_eff*p_sp)/q_eff,-450.f,450.f);
+            guidance.pitch_us=bound(bound(-115000.f*bz_z/q_eff,-260.f,260.f)+(60000.f*(q_sp-gy))/q_eff,-450.f,450.f);
+            guidance.yaw_us=bound((-120000.f*gz)/q_eff,-300.f,300.f);
+            guidance.flap_us=bound(75.f*bz_z,-120.f,120.f);
+            guidance.tv_us=0.f;
+            guidance.front_x=bound(165.f+55.f*(18.f-u_body),80.f,700.f);
+            guidance.ym=bound(-.6f*gz,-2.5f,2.5f);
+            guidance.acro_fw=1;
+            wing.phase=2;
+            return;
+        }
+        if (wing.request) {
+            float right=from_q16(position_stick(stick[0]));
+            float stick_fwd=from_q16(position_stick(stick[1]));
+            float yaw_cmd=from_q16(position_stick(stick[3]));
+            float thr_cmd=from_q16(position_stick(stick[6]));
+            int stick_moved=(right!=0.f || stick_fwd!=0.f || yaw_cmd!=0.f);
+            if (!wing.supported) {
+                int early_ok=position_healthy(stamp) && stamp-alt.sample_time<=80000;
+                int fast_enough=early_ok && u_body>=17.5f;
+                int maneuver_commit=early_ok && u_body>=15.5f &&
+                                    (wing.pilot_active && (bz_z<.85f || __builtin_fabsf(bx_z)>.40f));
+                if (maneuver_commit) wing.supported=1;
+                else if (!fast_enough) wing.support_since=0;
+                else if (!wing.support_since) wing.support_since=stamp;
+                else if (stamp-wing.support_since>=100000) wing.supported=1;
+                if (wing.supported) {
+                    wing.pitch_i=0.f;
+                    wing.roll_i=0.f;
+                }
+            }
+            if (wing.supported) {
+                /* Full unconstrained 3D aerobatic control: roll inverted, pull
+                 * vertical, loops, rudder via LB/RB, throttle via RT/LT. With
+                 * pitch stick centered, hold 1g normal trajectory in any 3D
+                 * attitude (level upright, level inverted, or straight vertical). */
+                float p_cmd=expo(right,.40f);
+                float q_cmd=expo(stick_fwd,.45f);
+                float p_sp=4.2f*p_cmd;
+                float q_sp=3.2f*q_cmd;
+                float r_sp=1.8f*yaw_cmd;
+                float v_eff=bound(u_body,8.f,40.f), q_eff=v_eff*v_eff;
+                if (stick_fwd==0.f && u_body>=12.f) {
+                    float az_body=9.80665f*from_q16(controller.acc_f[2]);
+                    float az_sp=9.80665f*bz_z;
+                    q_sp=-bound((14.f/q_eff)*(az_sp-az_body),-1.4f,1.4f);
+                }
+                float p_err=p_sp-gx, q_err=q_sp-gy, r_err=r_sp-gz;
+                wing.roll_i=bound(wing.roll_i+1.5f*dt*p_err,-.6f,.6f);
+                wing.pitch_i=bound(wing.pitch_i+2.5f*dt*q_err,-1.5f,1.5f);
+                float tail_ff=bound(-115000.f*bz_z/q_eff,-260.f,260.f)+(q_cmd<0.f ? 320.f : 140.f)*q_cmd;
+                guidance.roll_us=bound((20000.f*(p_err+wing.roll_i)+740.f*v_eff*p_sp)/q_eff,-450.f,450.f);
+                guidance.pitch_us=bound(tail_ff+(70000.f*(q_err+wing.pitch_i))/q_eff,-450.f,450.f);
+                guidance.yaw_us=bound((120000.f*r_err)/q_eff,-300.f,300.f);
+                /* Thrust-vector the front tilt pods slightly upward on pull-ups:
+                 * cancels the +5 cm pod thrust-line pitch-down moment and gives
+                 * crisp, unconstrained vertical pull-ups and loops. */
+                guidance.tv_us=q_cmd<0.f ? bound(-380.f*q_cmd+70.f*bound(-q_err,0.f,2.f),0.f,420.f) : 0.f;
+                /* Symmetric snap-flap: droops down for upright lift/pull-ups,
+                 * reflexes up for inverted lift/push-overs, zero when vertical. */
+                float raw_flap=bound(65.f*bz_z-110.f*q_cmd,-180.f,180.f);
+                float max_flap=450.f-__builtin_fabsf(guidance.roll_us);
+                guidance.flap_us=bound(raw_flap,-max_flap,max_flap);
+                float target_v=22.f+2.5f*bound(thr_cmd,0.f,1.f);
+                float base_x=bound(175.f+65.f*(target_v-u_body),60.f,920.f);
+                if (q_cmd<-.25f) base_x=bound(base_x-220.f*q_cmd,base_x,920.f);
+                if (thr_cmd>0.f) {
+                    /* Full 50 N thrust when climbing or below 24.5 m/s; taper
+                     * near the 25.5 m/s horizontal GNSS ceiling when level. */
+                    float climb_allow=bound((bx_z-.15f)/.40f,0.f,1.f);
+                    float max_x=bound(960.f-(1.f-climb_allow)*220.f*bound(u_body-22.5f,0.f,3.f),240.f,960.f);
+                    guidance.front_x=base_x+thr_cmd*bound(max_x-base_x,0.f,960.f);
+                } else if (thr_cmd<0.f) guidance.front_x=base_x*(1.f+thr_cmd);
+                else guidance.front_x=base_x;
+                guidance.ym=bound(.8f*r_err,-3.f,3.f);
+                guidance.acro_fw=1;
+                wing.pilot_active=1;
+                wing.phase=2;
+                return;
+            }
+            if (u_body>=8.0f && (wing.pilot_active || stick_moved)) {
+                /* Early transition stick authority as soon as forward velocity
+                 * is sufficient: blend pilot rate commands across rotors and surfaces. */
+                wing.pilot_active=1;
+                float p_cmd=expo(right,.40f);
+                float q_cmd=expo(stick_fwd,.45f);
+                float p_sp=4.2f*p_cmd;
+                float q_sp=3.2f*q_cmd;
+                float r_sp=1.8f*yaw_cmd;
+                float wing_share=bound((u_body-7.f)/10.f,0.f,1.f);
+                float v_eff=bound(u_body,8.f,40.f), q_eff=v_eff*v_eff;
+                if (stick_fwd==0.f) {
+                    float az_body=9.80665f*from_q16(controller.acc_f[2]);
+                    float az_sp=9.80665f*bz_z;
+                    q_sp=-bound(wing_share*(14.f/q_eff)*(az_sp-az_body),-1.2f,1.2f);
+                }
+                guidance.share=wing_share;
+                guidance.rm=.22f*9.f*(p_sp-gx);
+                guidance.pm=.15f*9.f*(q_sp-gy);
+                guidance.ym=.30f*6.f*(r_sp-gz);
+                guidance.az=0.f;
+                if (thr_cmd>0.f) guidance.ax=bound(guidance.ax+4.f*thr_cmd,-3.f,8.f);
+                else if (thr_cmd<0.f) guidance.ax=bound(guidance.ax+3.f*thr_cmd,-3.f,5.f);
+                float tail_ff=wing_share*(bound(-115000.f*bz_z/q_eff,-260.f,260.f)+260.f*q_cmd);
+                guidance.roll_us=bound(wing_share*(20000.f*(p_sp-gx)+740.f*v_eff*p_sp)/q_eff,-450.f,450.f);
+                guidance.pitch_us=bound(tail_ff+wing_share*(60000.f*(q_sp-gy))/q_eff,-450.f,450.f);
+                guidance.yaw_us=bound(wing_share*(120000.f*(r_sp-gz))/q_eff,-300.f,300.f);
+                guidance.pitch=pitch; guidance.pitch_sp=pitch; guidance.gy=gy;
+                guidance.acro_early=1;
+                wing.phase=2;
+                return;
+            }
+        }
+    }
     int pilot=wing.supported && wing.request;
     float bank=0, lever=0;
     if (pilot) {
@@ -195,15 +386,14 @@ static void vtol_attitude(uint32_t stamp) {
     wing.course_y=wing.course_y*(1-.5f*rotation*rotation)+wing.course_x*rotation;
     wing.course_x=east;
     float yaw_error=wing.course_y*cy-wing.course_x*sy;
-    float gx=.00106423f*input.gyro[0],gy=.00106423f*input.gyro[1],gz=.00106423f*input.gyro[2];
     int hovering=!wing.request && wing.speed_ref<.03f && __builtin_fabsf(u)<.22f &&
-                 (!fresh || __builtin_fabsf(lateral)<.24f) &&
+                 (!fresh || __builtin_fabsf(lateral)<.24f) && bz_z>.90f &&
                  __builtin_fabsf(pitch)<.055f && __builtin_fabsf(roll)<.055f &&
                  __builtin_fabsf(gx)<.10f && __builtin_fabsf(gy)<.10f;
     if (hovering) {
         if (!wing.settled_since) wing.settled_since=stamp;
         if (stamp-wing.settled_since>=350000) {
-            wing.active=wing.valid=0; controller.p.mah_kp=N(.06);
+            wing.active=wing.valid=wing.acro=0; vtol_active_flag=0; controller.p.mah_kp=N(.06);
             heading_w=controller.q[0]; heading_z=controller.q[3];
             forget_horizontal();
             if (fresh) {
@@ -277,20 +467,22 @@ static void vtol_attitude(uint32_t stamp) {
     float pm=.15f*((31.f-12.f*terminal)*(pitch_sp-pitch)-(8.f-2.5f*terminal)*gy);
     float rm=.22f*((29.f-10.f*terminal)*(bank-roll)-(8.f-2.f*terminal)*gx);
     float ym=.30f*(9.f*yaw_error+5.f*(yaw_rate-gz));
-    /* Only release the lifting motor after multiple fresh fixes show enough
-     * forward speed even with a 2 m/s tailwind, stable pressure and attitude. */
-    int credible=position_healthy(stamp) && stamp-nav.time<180000 && stamp-alt.sample_time<=80000 &&
-           u-2.f>=18.5f && alt.z>=N(3) && alt.target-alt.z<N(.90) && vz>-.45f &&
-           __builtin_fabsf(roll)<.32f && __builtin_fabsf(pitch)<.22f;
-    if (!wing.request) wing.supported=wing.support_since=0;
-    else if (!wing.supported) {
-        if (!credible) wing.support_since=0;
-        else if (!wing.support_since) wing.support_since=stamp;
-        else if (stamp-wing.support_since>=300000) wing.supported=1;
-    } else if (u<18.f || vz< -1.1f-2.65f*bound(guidance.pitch_command,0,1) ||
-               __builtin_fabsf(roll)>.55f || alt.z+alt.v<N(1.5) || alt.z+alt.v>N(19)) {
-        alt.target=alt.z; alt.rate=0;
-        wing.request=wing.supported=wing.support_since=0;
+    if (!wing.acro) {
+        /* Only release the lifting motor after multiple fresh fixes show enough
+         * forward speed even with a 2 m/s tailwind, stable pressure and attitude. */
+        int credible=position_healthy(stamp) && stamp-nav.time<180000 && stamp-alt.sample_time<=80000 &&
+               u-2.f>=18.5f && alt.z>=N(3) && alt.target-alt.z<N(.90) && vz>-.45f &&
+               __builtin_fabsf(roll)<.32f && __builtin_fabsf(pitch)<.22f;
+        if (!wing.request) wing.supported=wing.support_since=0;
+        else if (!wing.supported) {
+            if (!credible) wing.support_since=0;
+            else if (!wing.support_since) wing.support_since=stamp;
+            else if (stamp-wing.support_since>=300000) wing.supported=1;
+        } else if (u<18.f || vz< -1.1f-2.65f*bound(guidance.pitch_command,0,1) ||
+                   __builtin_fabsf(roll)>.55f || alt.z+alt.v<N(1.5) || alt.z+alt.v>N(19)) {
+            alt.target=alt.z; alt.rate=0;
+            wing.request=wing.supported=wing.support_since=0;
+        }
     }
     guidance.pitch=pitch; guidance.pitch_sp=pitch_sp; guidance.gy=gy;
     guidance.share=wing_share; guidance.rm=rm; guidance.ym=ym;
@@ -298,6 +490,22 @@ static void vtol_attitude(uint32_t stamp) {
 }
 
 static void vtol_allocate(void) {
+    if (guidance.acro_fw) {
+        float left_x=bound(guidance.front_x-58.82f*guidance.ym,0,960);
+        float right_x=bound(guidance.front_x+58.82f*guidance.ym,0,960);
+        wing.out.motor[0]=motor_count(left_x);
+        wing.out.motor[1]=motor_count(right_x);
+        wing.out.motor[2]=motor_count(0);
+        uint16_t tv=(uint16_t)(bound(guidance.tv_us,0.f,450.f)+.5f);
+        wing.out.servo[0]=2000-tv;
+        wing.out.servo[1]=1000+tv;
+        wing.out.servo[2]=(uint16_t)(1500.5f+bound(guidance.flap_us+guidance.roll_us,-450,450));
+        wing.out.servo[3]=(uint16_t)(1500.5f+bound(guidance.flap_us-guidance.roll_us,-450,450));
+        wing.out.servo[4]=(uint16_t)(1500.5f+bound(guidance.pitch_us,-450,450));
+        wing.out.servo[5]=(uint16_t)(1500.5f+bound(guidance.yaw_us,-300,300));
+        wing.valid=1; wing.phase=0;
+        return;
+    }
     float pitch=guidance.pitch,pitch_sp=guidance.pitch_sp,gy=guidance.gy;
     float wing_share=guidance.share,rm=guidance.rm,ym=guidance.ym;
     float speed=guidance.speed,az=guidance.az,pm=guidance.pm;
@@ -329,16 +537,21 @@ static void vtol_allocate(void) {
      * motors and leaves their commanded thrust-vector angle indeterminate. */
     wing.out.servo[0]=wing.supported ? 2000 : (uint16_t)(1000.5f+hinge(left_x,left_z));
     wing.out.servo[1]=wing.supported ? 1000 : (uint16_t)(2000.5f-hinge(right_x,right_z));
-    float roll_us=bound(wing_share*rm*1031.f/(.111f*speed*speed+.5f),-250,250);
+    float roll_us=guidance.acro_early ? guidance.roll_us
+                  : bound(wing_share*rm*1031.f/(.111f*speed*speed+.5f),-250,250);
     /* At the 24 m/s end of the simulated wind envelope the tail moment
      * approaches 11 Nm/rad. Limit rate feedback to about 9.5/s for the
      * 0.15 kg m² pitch inertia and the delayed actuator/IMU path. */
-    float pitch_us=bound(wing_share*1031.f*(.78f*(pitch_sp-pitch)-.13f*gy
+    float pitch_us=guidance.acro_early ? guidance.pitch_us
+                   : bound(wing_share*1031.f*(.78f*(pitch_sp-pitch)-.13f*gy
                          -.05f*fx/(.0186f*speed*speed+.25f)),-250,250);
-    wing.out.servo[2]=(uint16_t)(1500.5f+bound(flap+roll_us,-450,450));
-    wing.out.servo[3]=(uint16_t)(1500.5f+bound(flap-roll_us,-450,450));
-    wing.out.servo[4]=(uint16_t)(1500.5f+bound(tail+pitch_us,-450,450));
-    wing.out.servo[5]=1500; wing.valid=1; wing.phase=0;
+    float yaw_us=guidance.acro_early ? guidance.yaw_us : 0.f;
+    float common_flap=guidance.acro_early ? flap*(1.f-wing_share) : flap;
+    float common_tail=guidance.acro_early ? tail*(1.f-wing_share) : tail;
+    wing.out.servo[2]=(uint16_t)(1500.5f+bound(common_flap+roll_us,-450,450));
+    wing.out.servo[3]=(uint16_t)(1500.5f+bound(common_flap-roll_us,-450,450));
+    wing.out.servo[4]=(uint16_t)(1500.5f+bound(common_tail+pitch_us,-450,450));
+    wing.out.servo[5]=(uint16_t)(1500.5f+bound(yaw_us,-300,300)); wing.valid=1; wing.phase=0;
 }
 
 static void vtol_control(uint32_t stamp) {

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import hashlib
 import json
+import math
 from pathlib import Path
 import statistics
 import subprocess
@@ -72,8 +73,49 @@ def wait_status(link, sequence, events):
     raise TimeoutError("timed out waiting for the streaming fixture")
 
 
+class CameraOrbit:
+    """Orbit the Gazebo chase camera around the aircraft using the right Xbox stick."""
+    def __init__(self, offset):
+        x, y, z = offset
+        self.radius = math.sqrt(x*x + y*y + z*z)
+        self.azimuth = math.atan2(y, x)
+        self.elevation = math.asin(max(-1., min(1., z / self.radius)))
+        self.previous_r3 = False
+
+    def update(self, reading, state, dt):
+        from xbox_pilot import XINPUT, stick_position
+        if not reading or not reading.get("valid") or reading.get("profile") != XINPUT:
+            self.previous_r3 = False
+            return None
+        raw = reading.get("raw")
+        if not raw or len(raw) != 8:
+            return None
+        buttons, rx_raw, ry_raw = raw[1], raw[6], raw[7]
+        r3 = bool(buttons & 0x0080)
+        rx = stick_position(rx_raw / (32768. if rx_raw < 0 else 32767.))
+        ry = stick_position(ry_raw / (32768. if ry_raw < 0 else 32767.))
+        changed = False
+        if r3 and not self.previous_r3 and state and "quaternion_wxyz" in state:
+            w, x, y, z = state["quaternion_wxyz"]
+            yaw = math.atan2(2*(w*z + x*y), 1 - 2*(y*y + z*z))
+            self.azimuth = (yaw + 2*math.pi) % (2*math.pi) - math.pi
+            self.elevation = math.radians(10.)
+            changed = True
+        elif rx != 0. or ry != 0.:
+            self.azimuth = (self.azimuth - rx * 2.2 * dt + math.pi) % (2*math.pi) - math.pi
+            self.elevation = max(math.radians(-45.), min(math.radians(78.), self.elevation - ry * 1.5 * dt))
+            changed = True
+        self.previous_r3 = r3
+        if not changed:
+            return None
+        c = math.cos(self.elevation)
+        return (self.radius * c * math.cos(self.azimuth),
+                self.radius * c * math.sin(self.azimuth),
+                self.radius * math.sin(self.elevation))
+
+
 def flight_session(plant, link, duration, pilot_source, events, take_view=None, pilot_period=.02,
-                   fifo_target=PREFILL, playout=None):
+                   fifo_target=PREFILL, playout=None, camera_orbit=None):
     import stream_wire as wire
 
     session = link.session
@@ -166,6 +208,10 @@ def flight_session(plant, link, duration, pilot_source, events, take_view=None, 
                 write_event(events, dict(kind="gamepad", host_ns=now, poll_end_ns=time.perf_counter_ns(), flight_s=seconds,
                                          reading=pilot_source.last_reading,
                                          next_radio_seq=rc_seq+1 if pilot is not None else None))
+                if camera_orbit is not None:
+                    offset = camera_orbit.update(pilot_source.last_reading, state, pilot_period)
+                    if offset is not None:
+                        plant.camera_offset(*offset)
             if label != phase:
                 print(f"{seconds:6.2f}s  {label}", flush=True)
                 phase = label
@@ -252,8 +298,11 @@ def capture(args, pilot_source=scripted_pilot):
                   wall_pacing=f"fifo{args.fifo_target}-v1",
                   commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
     vtol_hover = getattr(args,"vtol_hover",False)
+    if args.source in ("xbox-assisted", "xbox-vtol"):
+        report["bumper_yaw"] = True
     if args.source == "xbox-vtol":
         report["y_button_events"] = True
+        report["vtol_acro"] = True
     if vtol_hover:
         report["vtol_hover_regression"] = True
     sources = [p for sub in (ROOT / "dv/flight/gazebo", ROOT / "sw/flight")
@@ -322,9 +371,11 @@ def capture(args, pilot_source=scripted_pilot):
             camera = stack.enter_context(ThreadPoolExecutor(max_workers=1)) if not args.headless else None
             def take_view():
                 views.append(camera.submit(plant.runtime.snapshot, "airborne"))
+            camera_orbit = CameraOrbit(plant.runtime.follow_offset) if (not args.headless and args.source in ("xbox-assisted", "xbox-vtol")) else None
             try:
                 report["flight"] = flight_session(plant, link, args.duration, pilot_source, events,
-                                                  take_view if camera else None,fifo_target=args.fifo_target,playout=playout)
+                                                  take_view if camera else None,fifo_target=args.fifo_target,playout=playout,
+                                                  camera_orbit=camera_orbit)
             finally:
                 report["shutdown_rc_observed"] = "flight" in report
                 if not report["shutdown_rc_observed"]:
@@ -471,8 +522,10 @@ def main():
         return capture(args, source)
     if args.pilot in ("xbox", "xbox-altitude", "xbox-assisted", "xbox-vtol"):
         from xbox_pilot import BackgroundXbox
-        with BackgroundXbox(slot=args.slot, assisted=args.pilot in ("xbox-assisted","xbox-vtol"),
-                           vtol=args.pilot == "xbox-vtol") as source:
+        assisted = args.pilot in ("xbox-assisted", "xbox-vtol")
+        with BackgroundXbox(slot=args.slot, assisted=assisted,
+                           vtol=args.pilot == "xbox-vtol", bumper_yaw=assisted,
+                           acro=args.pilot == "xbox-vtol") as source:
             if args.pilot in ("xbox-assisted","xbox-vtol"):
                 from assisted_pilot import AssistedRadio
                 return capture(args, AssistedRadio(source,vtol=args.pilot=="xbox-vtol"))

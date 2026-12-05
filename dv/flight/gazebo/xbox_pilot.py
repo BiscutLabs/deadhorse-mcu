@@ -98,6 +98,8 @@ class XboxPilot:
     slot: int = 0
     assisted: bool = False
     vtol: bool = False
+    bumper_yaw: bool = False
+    acro: bool = False
 
     def __post_init__(self):
         if self.reader is None:
@@ -156,8 +158,10 @@ class XboxPilot:
                     elif was_armed and y and self.previous_y is False:
                         self.y_level = not self.y_level
                     self.previous_y = y
-                pilot = AssistedDemand(signed(left_x),signed(left_y),-signed(right_x),climb,
-                                       self.armed,y_button_level=self.y_level if self.vtol else None)
+                yaw_left = float(bool(buttons & 0x0100)) - float(bool(buttons & 0x0200)) if self.bumper_yaw else -signed(right_x)
+                pilot = AssistedDemand(signed(left_x),signed(left_y),yaw_left,climb,
+                                       self.armed,y_button_level=self.y_level if self.vtol else None,
+                                       acro=self.acro and self.vtol)
             else:
                 pilot = Pilot(roll=roll,pitch=pitch,throttle=throttle,yaw=yaw,armed=self.armed)
             label = "armed" if self.armed else "disarmed"
@@ -222,12 +226,13 @@ def _device_process(factory, slot, period, max_age_ns, stop, mailbox):
 class BackgroundXbox:
     """Acquire Windows device reports independently of the host sensor loop."""
     def __init__(self, slot=0, record=None, reader=None, period=.005, max_age=.040,
-                 clock=time.perf_counter_ns, assisted=False, vtol=False, device_factory=WinMMPad):
+                 clock=time.perf_counter_ns, assisted=False, vtol=False, bumper_yaw=False,
+                 acro=False, device_factory=WinMMPad):
         if not 0 < period < max_age < .1:
             raise ValueError("expected 0 < poll period < maximum reading age < 100 ms")
         self.reader = reader
         self.mapper = XboxPilot(reader=reader if reader is not None else lambda: None,
-                                assisted=assisted, vtol=vtol)
+                                assisted=assisted, vtol=vtol, bumper_yaw=bumper_yaw, acro=acro)
         self.record, self.clock = record, clock
         self.period, self.max_age_ns = period, round(max_age*1e9)
         self.mailbox = None

@@ -31,6 +31,9 @@ static unsigned rc_valid, low_seen, arm_edge, armed, cut;
 static qf heading_w, heading_z;
 static volatile uint32_t released, running_job, expected_event, timer_fault;
 volatile uint32_t rt_releases, rt_updates, rt_misses, rt_bad_crc, rt_peak_rx;
+#ifdef GAZEBO_VTOL
+static unsigned vtol_active_flag;
+#endif
 #ifdef GAZEBO_POSITION
 #include "position.h"
 #endif

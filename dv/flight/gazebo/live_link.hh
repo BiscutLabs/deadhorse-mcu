@@ -15,6 +15,7 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <gz/msgs/cameratrack.pb.h>
 #include <gz/msgs/fluid_pressure.pb.h>
 #include <gz/msgs/imu.pb.h>
 #include <gz/msgs/navsat.pb.h>
@@ -64,7 +65,7 @@ static_assert(sizeof(NavigationState)==286);
 class LiveLink {
     int fd = -1;
     uint64_t token, deadline = 0;
-    uint64_t paceSeq = 0, paceAt = 0;
+    uint64_t paceSeq = 0, paceAt = 0, viewSeq = 0;
     int fasterPpm = 0;
     sockaddr_in peer{};
     LiveCommand latest{};
@@ -80,6 +81,7 @@ class LiveLink {
     std::map<uint64_t,NavFix> fixes;
     // Destroy the subscriber before its callbacks' shared state and socket.
     gz::transport::Node imuNode;
+    gz::transport::Node::Publisher trackPub;
 
     void emit(LiveState state, const Axes &axes) {
         std::copy_n(axes.begin(),3,state.accel);
@@ -166,6 +168,22 @@ class LiveLink {
                 paceAt=now;
                 continue;
             }
+            if (std::memcmp(next.tag,"SLV1",4)==0) {
+                if (next.seq<=viewSeq ||
+                    std::any_of(std::begin(next.pwm)+3,std::end(next.pwm),[](auto v){return v!=0;})) {++rejected; continue;}
+                viewSeq=next.seq;
+                gz::msgs::CameraTrack msg;
+                msg.set_track_mode(gz::msgs::CameraTrack::FOLLOW);
+                msg.mutable_follow_target()->set_name("stallion");
+                auto *offset=msg.mutable_follow_offset();
+                offset->set_x(std::clamp((int(next.pwm[0])-32768)*0.001,-30.0,30.0));
+                offset->set_y(std::clamp((int(next.pwm[1])-32768)*0.001,-30.0,30.0));
+                offset->set_z(std::clamp((int(next.pwm[2])-32768)*0.001,-30.0,30.0));
+                msg.set_follow_pgain(1.0);
+                msg.set_track_pgain(1.0);
+                trackPub.Publish(msg);
+                continue;
+            }
             if (std::memcmp(next.tag,"SLP1",4)!=0 || next.seq<=frameFloor) {++rejected; continue;}
             const bool off=std::all_of(std::begin(next.pwm),std::end(next.pwm),[](auto w){return !w;});
             const bool on=std::all_of(std::begin(next.pwm),std::end(next.pwm),[](auto w){return w>=900 && w<=2100;});
@@ -195,6 +213,7 @@ class LiveLink {
             close(fd);
             throw std::runtime_error("Cannot subscribe to native Gazebo bench sensors");
         }
+        trackPub=imuNode.Advertise<gz::msgs::CameraTrack>("/gui/track");
     }
     ~LiveLink() {
         if (navigationAvailable) imuNode.Unsubscribe("/stallion/gnss");
@@ -202,7 +221,7 @@ class LiveLink {
     }
     void reset() {
         std::lock_guard guard(mutex);
-        deadline=receivedNs=paceAt=0;
+        deadline=receivedNs=paceAt=viewSeq=0;
         fasterPpm=0;
         resetNs=rawNs();
         latest={};

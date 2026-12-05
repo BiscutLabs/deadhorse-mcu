@@ -112,7 +112,7 @@ class LivePlant:
         self.token = secrets.randbits(63) + 1
         self.sock = None
         self.first = None
-        self.ref = self.last_sent = 0
+        self.ref = self.last_sent = self.view_seq = 0
         self.lock = threading.Lock()
 
     def start_server(self, publish_port=True):
@@ -203,6 +203,18 @@ class LivePlant:
             at=time.perf_counter_ns()
             self.sock.send(COMMAND.pack(b"SLC1",self.token,status_seq,at,self.ref,2000+faster_ppm,*ZERO[1:]))
             return at,self.ref
+
+    def camera_offset(self, x, y, z):
+        """Update the Gazebo follow-camera offset without disturbing physics or PWM frames."""
+        coords = (x, y, z)
+        if not all(math.isfinite(c) and -30.0 <= c <= 30.0 for c in coords):
+            raise ValueError("Camera offset must be finite and within +/-30 m")
+        packed = tuple(32768 + round(c * 1000) for c in coords)
+        with self.lock:
+            self.view_seq += 1
+            at = time.perf_counter_ns()
+            self.sock.send(COMMAND.pack(b"SLV1", self.token, self.view_seq, at, self.ref, *packed, *ZERO[3:]))
+            return at
 
     def close(self):
         if self.sock is not None:

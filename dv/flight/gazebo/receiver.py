@@ -57,12 +57,14 @@ class AssistedDemand:
     armed: bool = False
     cruise_requested: bool = False
     y_button_level: bool | None = None
+    acro: bool = False
 
     def channels(self):
         bit = self.cruise_requested if self.y_button_level is None else self.y_button_level
         mode = HIGH if self.armed and bit else LOW
+        mode_channel = HIGH if self.y_button_level is None else (1680 if self.acro else 1760)
         return (stick(self.right), stick(self.forward), mode, stick(self.yaw_left),
-                  HIGH if self.armed else LOW, HIGH if self.y_button_level is None else 1760,
+                  HIGH if self.armed else LOW, mode_channel,
                   stick(self.climb), *([CENTER] * 9))
 
 
