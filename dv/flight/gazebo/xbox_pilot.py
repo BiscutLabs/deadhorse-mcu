@@ -4,6 +4,7 @@ import ctypes
 from dataclasses import dataclass
 import json
 import math
+import multiprocessing
 from pathlib import Path
 import sys
 import threading
@@ -176,76 +177,127 @@ class XboxPilot:
         return self.consume(seconds,raw,profile=getattr(self.reader,"profile",PROFILE))
 
 
+def _controller_samples(reader, period, max_age_ns, stop, clock):
+    seq = 0
+    cut = None
+    previous = None
+    previous_profile = None
+    previous_identity = None
+    while not stop.is_set():
+        next_poll = time.perf_counter() + period
+        start = clock()
+        raw = reader()
+        end = clock()
+        seq += 1
+        identity = getattr(reader, "identity", None)
+        profile = getattr(reader,"profile",PROFILE)
+        if (not valid_report(raw,profile) or (raw[1]&0x2000 if profile==XINPUT else raw[6]&2)
+                or (previous is not None and (profile!=previous_profile or identity!=previous_identity))
+                or end-start >= max_age_ns or
+                (previous is not None and end-previous >= max_age_ns)):
+            # Preserve a transient disconnect or B between two receiver ticks.
+            cut = dict(seq=seq, raw=list(raw) if raw is not None else None,
+                       identity=identity, started_ns=start, finished_ns=end,
+                       previous_started_ns=previous, profile=profile, previous_profile=previous_profile,
+                       previous_identity=previous_identity)
+        previous = start
+        previous_profile, previous_identity = profile, identity
+        yield seq, cut, start, end, raw, identity, profile
+        # Python's Windows sleep uses a high-resolution timer. Event.wait
+        # rounds short waits to a system tick. Include the device read
+        # in the poll period and never catch up with a burst of reads.
+        time.sleep(max(0., next_poll - time.perf_counter()))
+
+
+def _device_process(factory, slot, period, max_age_ns, stop, mailbox):
+    reader = factory(slot)
+    for sample in _controller_samples(reader, period, max_age_ns, stop, time.perf_counter_ns):
+        # Single latest snapshot with the cumulative most recent interruption.
+        # Never queue old controller commands behind the flight loop.
+        encoded = json.dumps(sample, separators=(",", ":")).encode()
+        with mailbox.get_lock():
+            mailbox.get_obj().value = encoded
+
+
 class BackgroundXbox:
-    """Poll the physical pad independently; only copy a completed snapshot at each RC tick."""
+    """Acquire Windows device reports independently of the host sensor loop."""
     def __init__(self, slot=0, record=None, reader=None, period=.005, max_age=.040,
-                 clock=time.perf_counter_ns, assisted=False, vtol=False):
+                 clock=time.perf_counter_ns, assisted=False, vtol=False, device_factory=WinMMPad):
         if not 0 < period < max_age < .1:
             raise ValueError("expected 0 < poll period < maximum reading age < 100 ms")
-        self.reader = WinMMPad(slot) if reader is None else reader
-        self.mapper = XboxPilot(reader=self.reader,assisted=assisted,vtol=vtol)
+        self.reader = reader
+        self.mapper = XboxPilot(reader=reader if reader is not None else lambda: None,
+                                assisted=assisted, vtol=vtol)
         self.record, self.clock = record, clock
         self.period, self.max_age_ns = period, round(max_age*1e9)
-        self.lock = threading.Lock()
-        self.stop = threading.Event()
-        self.thread = threading.Thread(target=self._poll, name="Xbox WinMM input", daemon=True)
+        self.mailbox = None
+        if reader is None:
+            # Raw HID enumeration releases and reacquires the Python interpreter
+            # lock repeatedly. Keep it off the process servicing the 500 Hz IMU.
+            ctx = multiprocessing.get_context("spawn")
+            self.stop = ctx.Event()
+            self.mailbox = ctx.Array("c", 256*1024)
+            self.worker = ctx.Process(target=_device_process,
+                args=(device_factory, slot, period, self.max_age_ns, self.stop, self.mailbox),
+                name="Xbox device sampler", daemon=True)
+        else:
+            self.stop = threading.Event()
+            self.lock = threading.Lock()
+            self.worker = threading.Thread(target=self._poll, name="Xbox injected input", daemon=True)
         self.sample = None
         self.failure = None
         self.seen_cut = 0
         self.last_reading = None
 
     def __enter__(self):
-        self.thread.start()
+        self.worker.start()
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.stop.set()
-        self.thread.join(1.)
-        if self.thread.is_alive():
-            raise TimeoutError("WinMM polling thread did not stop within one second")
-        if self.failure is not None and exc_type is None:
-            raise RuntimeError("Xbox polling thread failed") from self.failure
+        self.worker.join(1.)
+        if self.worker.is_alive():
+            if self.mailbox is not None:
+                self.worker.terminate()
+                self.worker.join(1.)
+            raise TimeoutError("Xbox sampler did not stop within one second")
+        if exc_type is None:
+            if self.failure is not None:
+                raise RuntimeError("Xbox polling thread failed") from self.failure
+            if self.mailbox is not None and self.worker.exitcode:
+                raise RuntimeError(f"Xbox sampler exited with code {self.worker.exitcode}")
 
     def _poll(self):
-        seq = 0
-        cut = None
-        previous = None
-        previous_profile = None
-        previous_identity = None
         try:
-            while not self.stop.is_set():
-                start = self.clock()
-                raw = self.reader()
-                end = self.clock()
-                seq += 1
-                identity = getattr(self.reader, "identity", None)
-                profile = getattr(self.reader,"profile",PROFILE)
-                if (not valid_report(raw,profile) or (raw[1]&0x2000 if profile==XINPUT else raw[6]&2)
-                        or (previous is not None and (profile!=previous_profile or identity!=previous_identity))
-                        or end-start >= self.max_age_ns or
-                        (previous is not None and end-previous >= self.max_age_ns)):
-                    # Preserve a transient disconnect or B between two receiver ticks.
-                    cut = dict(seq=seq, raw=list(raw) if raw is not None else None,
-                               identity=identity, started_ns=start, finished_ns=end,
-                               previous_started_ns=previous, profile=profile, previous_profile=previous_profile,
-                               previous_identity=previous_identity)
-                previous = start
-                previous_profile, previous_identity = profile, identity
-                sample = (seq, cut, start, end, raw, identity, profile)
+            for sample in _controller_samples(self.reader,self.period,self.max_age_ns,self.stop,self.clock):
                 with self.lock:
                     self.sample = sample
-                self.stop.wait(self.period)
         except Exception as exc:
             with self.lock:
                 self.failure = exc
 
     def __call__(self, seconds):
-        if self.thread.ident is None or self.stop.is_set():
+        if self.worker.ident is None or self.stop.is_set():
             raise RuntimeError("use BackgroundXbox inside its context manager")
-        with self.lock:
-            sample, failure = self.sample, self.failure
-        if failure is not None:
-            raise RuntimeError("Xbox polling thread failed") from failure
+        if self.mailbox is None:
+            with self.lock:
+                sample, failure = self.sample, self.failure
+            if failure is not None:
+                raise RuntimeError("Xbox polling thread failed") from failure
+        else:
+            if self.worker.exitcode is not None:
+                raise RuntimeError(f"Xbox sampler exited with code {self.worker.exitcode}")
+            lock = self.mailbox.get_lock()
+            if lock.acquire(False):
+                try:
+                    encoded = self.mailbox.get_obj().value
+                finally:
+                    lock.release()
+                if encoded:
+                    self.sample = json.loads(encoded)
+            # A busy writer can cost one read. Age is always checked against
+            # the original acquisition timestamp, including on a repeated read.
+            sample = self.sample
         stamp = self.clock()
         seq, cut, start, end, raw, identity, profile = sample or (0,None,None,None,None,None,PROFILE)
         cut_seq = cut["seq"] if cut else 0

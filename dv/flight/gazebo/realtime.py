@@ -264,7 +264,10 @@ def capture(args, pilot_source=scripted_pilot):
         with ExitStack() as stack:
             events = stack.enter_context(CaptureWriter(folder / "events.jsonl"))
             serial_log = stack.enter_context(CaptureWriter(folder / "uart.wire", binary=True))
-            plant = stack.enter_context(LivePlant(folder, gui=not args.headless, navigation=args.source in ASSISTED_SOURCES))
+            scenery = getattr(args,"scenery",None) or ("rural" if args.source.startswith("xbox") and not args.headless else "field")
+            report["scenery"] = scenery
+            plant = stack.enter_context(LivePlant(folder, gui=not args.headless, navigation=args.source in ASSISTED_SOURCES,
+                                                  rural=scenery == "rural"))
             if bench_release:
                 # A separate epoch prevents loader acknowledgments being accepted as flight traffic.
                 flight_id = report["loader"]["session"] % 65535 + 1
@@ -351,6 +354,7 @@ def main():
     parser.add_argument("--pilot", choices=("script", "xbox", "xbox-replay", *FLIGHT_PROFILES), default="script")
     parser.add_argument("--slot", type=int, default=0, help="Windows game controller index")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--scenery", choices=("field","rural"), help="Xbox GUI defaults to the rural airfield")
     parser.add_argument("--vtol-hover", action="store_true",
                         help="run an assisted hover regression on the transition-capable firmware")
     parser.add_argument("--incident-capture",type=Path,help="original physical Xbox session for assisted-incident replay")

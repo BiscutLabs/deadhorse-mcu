@@ -25,7 +25,15 @@ Leave the USB JTAG and J13 USB–UART cables connected. This bench uses the boar
 
 ### Xbox hover and fixed-wing bench profile
 
+Xbox flights open on a rural airfield with a marked home pad and recovery cross, runway, hangars, silos, tree lines and surrounding hills. The lower chase camera keeps the runway and horizon in view. Use `--scenery rural` to fly a scripted scenario in the same world, or `--scenery field` to select the original test field. The simulator generates the rural artwork locally in the run directory. Both scenes use the same ground collision, sensors and aircraft dynamics.
+
+The countryside extends 2.4 km in every cardinal direction from the home pad. The rural GUI sizes its window for the display and records the OpenGL adapter reported by Ogre in `display.json`. On Windows the launcher uses WSLg Direct3D 12 through GLX when available. The airborne screenshot records the actual 3D viewport size.
+
 The transition-capable firmware uses the `xbox-vtol` pilot source. The existing `xbox-assisted` launch command also selects this mapping when given a VTOL image. With the sticks centered and both triggers released, press A to arm. In hover, RT climbs, LT descends, the left stick moves horizontally and the right stick yaws. From settled hover at least 3 m above the pad, tap Y to convert. If a low-altitude press is declined, climb and settle, then tap Y once. The MCU interprets the next press using its current mode.
+
+The Windows sampler runs in its own process and targets one controller read every 5 ms using a high-resolution timer. A stale reading at 40 ms, a disconnect or a controller identity change clears the arm latch. After fresh input returns, release both triggers and tap A again to rearm. The flight capture records the poll timestamps and the event that cleared the latch.
+
+When sharing WSL with a CPU-intensive job, put the logical CPU range allocated to Gazebo in `build/flight/F07/gazebo-cpuset.txt` (for example, `0-9`). The launcher confines its container to those CPUs. Set `GAZEBO_HIL_CPUSET` to override the local file for one run. The run's `cpu-affinity.json` records the resulting server and GUI assignments.
 
 In established wing-borne flight, move the left stick sideways to bank. Pull it back to raise the nose and climb, or push forward to lower the nose and descend. Center it to roll level and resume trimmed flight at the resulting height. Tap Y to return to hover. Height hold resumes near the altitude where the return begins. B disarms in either mode. The physical rear-motor pulse, measured hinge angles and wing load show when the aircraft reaches wing-borne flight.
 

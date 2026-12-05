@@ -9,7 +9,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from runtime import GZ, HERE, Runtime
+from runtime import GZ, HERE, Runtime, inside
 
 PORT = 49081
 COMMAND = struct.Struct("<4s4Q9H")
@@ -19,9 +19,12 @@ GNSS = struct.Struct("<Q5d")
 ZERO = (0,) * 9
 
 
-def write_world(path, token, navigation=False):
+def write_world(path, token, navigation=False, rural=False):
     tree = ET.parse(HERE / "stallion.sdf")
     world = tree.find("world")
+    if rural:
+        from rural_airfield import add_visuals
+        add_visuals(world, inside(path.parent/"rural"))
     world.find("physics/max_step_size").text = "0.002"
     world.find("physics/real_time_factor").text = "0"
     scene = world.find('./plugin[@name="gz::sim::systems::SceneBroadcaster"]')
@@ -102,9 +105,9 @@ def decode(data, token, arrival):
 
 class LivePlant:
     """One receiver thread and one PWM producer may use this context concurrently."""
-    def __init__(self, folder, gui=True, navigation=False):
+    def __init__(self, folder, gui=True, navigation=False, rural=False):
         self.folder = Path(folder).resolve()
-        self.runtime = Runtime(self.folder, gui)
+        self.runtime = Runtime(self.folder, gui, rural=rural)
         self.navigation = navigation
         self.token = secrets.randbits(63) + 1
         self.sock = None
@@ -117,10 +120,12 @@ class LivePlant:
         world = self.folder / "live.sdf"
         if world.exists():
             raise FileExistsError(f"Choose a fresh live output directory: {world.parent}")
-        write_world(world, self.token, self.navigation)
         rt = self.runtime
+        write_world(world, self.token, self.navigation, rural=rt.rural)
         publish=["-p", f"127.0.0.1::{PORT}/udp"] if publish_port else []
         rt.start([*publish, "-e", "LP_NUM_THREADS=2"])
+        if rt.rural:
+            rt.execute("python3", GZ + "/rural_airfield.py", rt.output + "/rural")
         target=rt.output+"/plugin"
         with (self.folder / "compile.log").open("w") as log:
             rt.execute("cmake","-S",GZ,"-B",target,"-DCMAKE_BUILD_TYPE=Release",
@@ -131,6 +136,8 @@ class LivePlant:
         if rt.gui:
             rt.follow()
             rt.verify_view([0,0,.1])
+            if rt.rural:
+                rt.record_renderer()
 
     def connect(self, port):
         self.sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)

@@ -5,9 +5,12 @@ import json
 from pathlib import Path
 import sys
 import queue
+import multiprocessing
+from functools import partial
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from xbox_pilot import BackgroundXbox, JoyCaps, XboxPilot, XboxReplay, XINPUT, supported
 from xbox_xinput import choose, Gamepad, State, Capabilities
@@ -16,6 +19,17 @@ import ctypes
 
 def raw(x=32768, r=0, u=32768, v=32768, buttons=0):
     return (x,32768,0,r,u,v,buttons,65535)
+
+
+class ScriptedDevice:
+    profile = XINPUT
+    identity = {"source": "process-test"}
+
+    def __init__(self, buttons, slot):
+        self.buttons = buttons
+
+    def __call__(self):
+        return (1,self.buttons.value,0,0,0,0,0,0)
 
 
 class XboxTest(unittest.TestCase):
@@ -145,16 +159,60 @@ class XboxTest(unittest.TestCase):
             self.assertFalse(source(.14)[1].armed)
             self.assertEqual(source.last_reading["interlock_cut"]["raw"][6],2)
             samples.put(None)
-        self.assertFalse(source.thread.is_alive())
+        self.assertFalse(source.worker.is_alive())
 
     def test_polling_exceptions(self):
         def broken():
             raise OSError("simulated WinMM failure")
         with self.assertRaisesRegex(RuntimeError, "thread failed") as failure:
             with BackgroundXbox(reader=broken) as source:
-                source.thread.join(.2)
+                source.worker.join(.2)
                 source(0)
         self.assertIsInstance(failure.exception.__cause__, OSError)
+
+    def test_device_read_is_included_in_poll_period(self):
+        # Deterministic reader latencies around the 5 ms requested period.
+        now = 0.
+        starts = []
+        durations = iter((.002, .013, .003, .002))
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+        def read():
+            starts.append(now)
+            sleep(next(durations))
+            if len(starts) == 4:
+                source.stop.set()
+            return raw()
+        source = BackgroundXbox(reader=read, clock=lambda: round(now*1e9))
+        with patch("xbox_pilot.time") as timer:
+            timer.perf_counter.side_effect = lambda: now
+            timer.sleep.side_effect = sleep
+            source._poll()
+        self.assertIsNone(source.failure)
+        self.assertEqual([round(t*1000) for t in starts], [0,5,18,23])
+
+    def test_process_keeps_intervening_disarm(self):
+        buttons = multiprocessing.get_context("spawn").Value("i",0)
+        with BackgroundXbox(device_factory=partial(ScriptedDevice,buttons),assisted=True) as pad:
+            def publish(value):
+                buttons.value = value
+                deadline = time.monotonic()+5
+                while time.monotonic()<deadline:
+                    with pad.mailbox.get_lock():
+                        data = pad.mailbox.get_obj().value
+                    if data and json.loads(data)[4][1] == value:
+                        return
+                    time.sleep(.002)
+                self.fail("device process did not publish the requested report")
+            publish(0)
+            self.assertFalse(pad(0)[1].armed)
+            publish(0x1000)
+            self.assertTrue(pad(.02)[1].armed)
+            publish(0x2000)
+            publish(0x1000)
+            self.assertFalse(pad(.04)[1].armed)
+            self.assertEqual(pad.last_reading["interlock_cut"]["raw"][1],0x2000)
 
 
 def capture_check(path):
