@@ -21,12 +21,12 @@ GNSS = struct.Struct("<Q5d")
 ZERO = (0,) * 9
 
 
-def write_world(path, token, navigation=False, rural=False, airframe="unalaska"):
+def write_world(path, token, navigation=False, rural=False, airframe="unalaska", rural_dir=None):
     tree = ET.parse(HERE / "unalaska.sdf")
     world = tree.find("world")
     if rural:
         from rural_airfield import add_visuals
-        add_visuals(world, inside(path.parent/"rural"))
+        add_visuals(world, rural_dir or inside(path.parent/"rural"))
     world.find("physics/max_step_size").text = "0.002"
     world.find("physics/real_time_factor").text = "0"
     scene = world.find('./plugin[@name="gz::sim::systems::SceneBroadcaster"]')
@@ -124,15 +124,37 @@ class LivePlant:
         if world.exists():
             raise FileExistsError(f"Choose a fresh live output directory: {world.parent}")
         rt = self.runtime
-        write_world(world, self.token, self.navigation, rural=rt.rural, airframe=self.airframe)
+        cached_scenery = None
+        if rt.rural:
+            scenery_key = hashlib.sha256((HERE / "rural_airfield.py").read_bytes()).hexdigest()[:16]
+            cached_scenery = self.folder.parent / ".scenery-cache" / scenery_key
+        write_world(world, self.token, self.navigation, rural=rt.rural, airframe=self.airframe,
+                    rural_dir=inside(cached_scenery) if cached_scenery else None)
         publish=["-p", f"127.0.0.1::{PORT}/udp"] if publish_port else []
         if rt.gui:
             print("  starting Gazebo container...", flush=True)
         rt.start([*publish, "-e", "LP_NUM_THREADS=2"])
         if rt.rural:
-            if rt.gui:
-                print("  building rural airfield scenery...", flush=True)
-            rt.execute("python3", GZ + "/rural_airfield.py", rt.output + "/rural")
+            if (cached_scenery / ".ready").is_file():
+                if rt.gui:
+                    print(f"  using cached rural airfield scenery ({cached_scenery.name})...", flush=True)
+            else:
+                if rt.gui:
+                    print(f"  building rural airfield scenery ({cached_scenery.name}, cached for future runs)...", flush=True)
+                cached_scenery.parent.mkdir(parents=True, exist_ok=True)
+                tmp_dir = cached_scenery.with_name(f".{cached_scenery.name}.{secrets.token_hex(4)}.tmp")
+                try:
+                    rt.execute("python3", GZ + "/rural_airfield.py", inside(tmp_dir))
+                    (tmp_dir / ".ready").write_text("ok\n")
+                    try:
+                        tmp_dir.replace(cached_scenery)
+                    except OSError:
+                        if not (cached_scenery / ".ready").is_file():
+                            raise
+                        shutil.rmtree(tmp_dir, ignore_errors=True)
+                except BaseException:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                    raise
         plugin_key = hashlib.sha256(b"".join((HERE / n).read_bytes() for n in (
             "CMakeLists.txt", "stallion_system.cc", "unalaska_forces.hh", "live_link.hh", "environment.json"
         ))).hexdigest()[:16]
