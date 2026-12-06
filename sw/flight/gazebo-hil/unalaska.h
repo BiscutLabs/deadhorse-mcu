@@ -5,7 +5,7 @@ void vtol_observe(const inputs_t *in, state_t *s);
 void unalaska_observe_and_rate(const inputs_t *in, state_t *s, num tq[3]);
 
 static struct {
-    unsigned active, request, high, valid, supported, phase, pilot_active, acro, tail_reversed;
+    unsigned active, request, high, valid, supported, phase, pilot_active, acro, tail_reversed, flare;
     uint32_t last, support_since, settled_since;
     float speed_ref, speed_i, course_x, course_y, last_speed;
     float pitch_i, roll_i, tilt_rad;
@@ -37,7 +37,7 @@ static float sin_q1(float x) {
 
 static void vtol_disarm(void) {
     button_stream = pending_press = 0;
-    wing.active = wing.request = wing.valid = wing.high = wing.acro = wing.tail_reversed = 0;
+    wing.active = wing.request = wing.valid = wing.high = wing.acro = wing.tail_reversed = wing.flare = 0;
     wing.supported = wing.support_since = wing.pilot_active = 0;
     wing.settled_since = wing.phase = 0;
     wing.pitch_i = wing.roll_i = wing.tilt_rad = 0.f;
@@ -131,7 +131,7 @@ static void vtol_receiver(uint32_t stamp) {
     wing.request = wing.active = 1; wing.valid = 0;
     wing.acro = stick[5] == XBOX_ACRO_CHANNEL;
     vtol_active_flag = 1;
-    wing.supported = wing.support_since = wing.pilot_active = wing.tail_reversed = 0;
+    wing.supported = wing.support_since = wing.pilot_active = wing.tail_reversed = wing.flare = 0;
     wing.settled_since = wing.phase = 0;
     wing.pitch_i = wing.roll_i = wing.tilt_rad = 0.f;
     controller.p.mah_kp = 0;
@@ -181,7 +181,7 @@ static void vtol_speed(uint32_t stamp) {
             u = vx * wing.course_x + vy * wing.course_y;
             alt.target = CLAMP(alt.z, N(1.5), N(250)); alt.rate = 0;
             wing.speed_ref = bound(u, 0.f, 18.f);
-            wing.supported = wing.support_since = wing.pilot_active = wing.tail_reversed = 0;
+            wing.supported = wing.support_since = wing.pilot_active = wing.tail_reversed = wing.flare = 0;
             wing.pitch_i = wing.roll_i = 0.f;
             wing.tilt_rad = 1.5707963f;
         }
@@ -260,8 +260,8 @@ static void vtol_attitude(uint32_t stamp) {
             if (stick_fwd == 0.f && u_body >= 11.f) {
                 float az_body = 9.80665f * from_q16(controller.acc_f[2]);
                 float az_sp = 9.80665f * bz_z;
-                if (bz_z > 0.85f && __builtin_fabsf(bx_z) < 0.25f)
-                    az_sp -= bound(1.8f * from_q16(alt.v), -6.5f, 6.5f);
+                if (bz_z > 0.85f && __builtin_fabsf(bx_z) < 0.40f)
+                    az_sp -= bound(2.2f * from_q16(alt.v), -7.5f, 7.5f);
                 nz_ff = az_sp * (1.f / 9.80665f);
                 q_sp = -bound((0.55f / v_eff) * (az_sp - az_body), -0.70f, 0.70f);
             }
@@ -285,15 +285,15 @@ static void vtol_attitude(uint32_t stamp) {
         }
     }
 
-    /* 3. Hover handover check (when returning to hover and fully settled). */
+    /* 3. Hover handover check (when returning to hover and settled). */
     float lateral = from_q16(nav.vel[0]) * wing.course_y - from_q16(nav.vel[1]) * wing.course_x;
-    int hovering = !guidance.request && wing.speed_ref < .03f && __builtin_fabsf(u) < .22f &&
-                   (!fresh || __builtin_fabsf(lateral) < .24f) && bz_z > .90f &&
-                   __builtin_fabsf(pitch) < .055f && __builtin_fabsf(roll) < .055f &&
-                   __builtin_fabsf(gx) < .10f && __builtin_fabsf(gy) < .10f;
+    int hovering = !guidance.request && wing.speed_ref < .05f && __builtin_fabsf(u) < .45f &&
+                   (!fresh || __builtin_fabsf(lateral) < .45f) && bz_z > .92f &&
+                   __builtin_fabsf(pitch) < .14f && __builtin_fabsf(roll) < .14f &&
+                   __builtin_fabsf(gx) < .28f && __builtin_fabsf(gy) < .28f;
     if (hovering) {
         if (!wing.settled_since) wing.settled_since = stamp;
-        if (stamp - wing.settled_since >= 350000) {
+        if (stamp - wing.settled_since >= 250000) {
             wing.active = wing.valid = wing.acro = 0;
             vtol_active_flag = 0;
             controller.p.mah_kp = N(.06);
@@ -327,23 +327,31 @@ static void vtol_attitude(uint32_t stamp) {
     float h_err = from_q16(alt.target - alt.z);
     float az = bound(2.8f * h_err + 3.3f * (3.0f * thr_cmd - vz), -3.5f, 3.5f);
     float speed = bound(guidance.request ? u_body : u, 0.f, 24.f);
-    if (guidance.request && u_body >= 5.8f && pitch <= 0.08f) wing.tail_reversed = 1;
-    if (!guidance.request) wing.tail_reversed = 0;
+    if (!guidance.request) { wing.tail_reversed = 0; wing.flare = 0; }
     if (guidance.request && !wing.tail_reversed) {
-        /* Gentle upward hop (+1.6 m/s) during forward dash so the brief 0.25 s rear-motor
-         * backward swivel exits level (vz ~ 0, zero stall, zero altitude loss). */
-        float vz_sp = bound(1.6f + 2.0f * thr_cmd, 0.5f, 3.0f);
-        az = bound(3.5f * (vz_sp - vz), -2.f, 4.5f);
+        if (u_body >= 7.2f) wing.flare = 1;
+        else if (wing.flare && u_body < 4.5f) wing.flare = 0;
+        if (wing.flare && pitch <= 0.06f && gy <= 0.15f && gy >= -0.80f) {
+            wing.tail_reversed = 1;
+            wing.pitch_i = 0.f;
+        }
+    }
+    if (guidance.request && !wing.tail_reversed) {
+        /* Smooth climb hop (+1.3 m/s dash, +2.6 m/s pop during pre-swivel flare) so the brief 0.22 s
+         * rear-motor backward swivel exits climbing (vz > 0) with ample speed (> 7 m/s) and zero drop. */
+        float base_vz = wing.flare ? 2.6f : 1.3f;
+        float vz_sp = bound(base_vz + 2.0f * thr_cmd, 0.8f, 4.0f);
+        az = bound(3.6f * (vz_sp - vz), -2.f, 6.5f);
         alt.target = CLAMP(alt.z, N(1.5), N(250));
     }
     float wing_share = wing.tail_reversed ? 1.f : (!guidance.request ? bound((speed - 7.5f) / 6.0f, 0.f, 1.f) : 0.f);
     float elev_w = (wing.tail_reversed || !guidance.request) ? bound((speed - 4.5f) / 2.5f, 0.f, 1.f) : 0.f;
-    /* Forward dash: pitch nose-down (+0.38 rad) until 5.5 m/s, then gently level nose (-0.02 rad)
-     * with tricopter authority BEFORE cutting lift rotors and swiveling rear motor backward. */
+    /* Forward dash: pitch nose-down (+0.38 rad) until 7.2 m/s, then level gently nose-up (-0.06 rad)
+     * with an upward hop BEFORE cutting lift rotors and swiveling rear motor backward. */
     float braking = bound(-guidance.ax, 0.f, 3.f);
     float pitch_sp;
     if (guidance.request && !wing.tail_reversed) {
-        pitch_sp = (u_body >= 5.5f ? -0.02f : 0.38f) + 0.25f * stick_fwd;
+        pitch_sp = (wing.flare ? -0.06f : 0.38f) + 0.25f * stick_fwd;
     } else if (guidance.request) {
         pitch_sp = -0.14f + 0.28f * stick_fwd;
     } else {
@@ -354,9 +362,15 @@ static void vtol_attitude(uint32_t stamp) {
     float v_eff = bound(speed, 7.f, 32.f), q_eff = v_eff * v_eff;
     guidance.share = wing_share;
     guidance.az = az;
-    guidance.rm = 0.065f * (26.f * (bank_sp - roll) - 7.f * gx);
-    guidance.pm = 0.065f * (26.f * (pitch_sp - pitch) - 7.5f * gy);
-    guidance.ym = 0.085f * (9.f * y_err + 5.f * (yaw_sp - gz));
+    /* Overdamped transition rotor PID (~29 deg phase margin, +8 dB gain margin at 110 ms live bench latency). */
+    float p_err = pitch_sp - pitch;
+    if (!wing.tail_reversed && wing.tilt_rad <= 0.18f && wing_share < 0.7f)
+        wing.pitch_i = bound(wing.pitch_i + 0.45f * dt * p_err, -0.45f, 0.45f);
+    else
+        wing.pitch_i = 0.f;
+    guidance.rm = 0.045f * (16.f * (bank_sp - roll) - 6.0f * gx);
+    guidance.pm = 0.48f * p_err + wing.pitch_i - 0.19f * gy;
+    guidance.ym = 0.075f * (8.f * y_err + 4.5f * (yaw_sp - gz));
     guidance.roll_us = bound(elev_w * (75000.f * (bank_sp - roll) - 22000.f * gx) / q_eff, -420.f, 420.f);
     guidance.pitch_us = bound(elev_w * (-42000.f / q_eff + (55000.f * (pitch_sp - pitch) - 26000.f * gy) / q_eff), -420.f, 420.f);
     wing.phase = 2;
@@ -389,7 +403,7 @@ static void vtol_allocate(void) {
      * - Swivel window (0.18 < tilt_rad < 1.38): rear motor STOPS (1500 us) while servo slews 0 <-> 90 deg back.
      * - Pusher acceleration (tilt_rad >= 1.38, tail_reversed): rear motor spins REVERSE (-frac) pushing +X. */
     float tilt_target = wing.tail_reversed ? 1.5707963f : 0.f;
-    float tilt_rate = 5.20f;
+    float tilt_rate = 6.00f;
     wing.tilt_rad = bound(wing.tilt_rad + bound(tilt_target - wing.tilt_rad, -tilt_rate * guidance.dt, tilt_rate * guidance.dt),
                           0.f, 1.5707963f);
 

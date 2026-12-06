@@ -52,6 +52,8 @@ class UnalaskaScenario:
         self.fw_ticks = 0
         self.fw_violations = []
         self.fast_gy = []
+        self.post_hover_gy = []
+        self.min_trans_z = 999.0
         self.yaw_swivel_seen = 0.0
 
     def sample(self, t, state, last_pwm):
@@ -75,20 +77,20 @@ class UnalaskaScenario:
         elif t < 1.2:
             self.phase = "arm"
             ch[4] = RC_HIGH
-        elif t < 11.0:
+        elif t < 5.5:
             self.phase = "hover-climb"
             ch[4] = RC_HIGH
-            ch[6] = clamp_rc(0.95 if pos[2] < 14.0 else 0.0)
-        elif t < 13.0:
+            ch[6] = clamp_rc(0.95 if pos[2] < 3.6 else 0.0)
+        elif t < 7.5:
             self.phase = "hover-yaw-left"
             ch[4] = RC_HIGH
             ch[3] = clamp_rc(0.70)
             self.max_yaw_left = max(self.max_yaw_left, yaw)
-        elif t < 15.0:
+        elif t < 9.5:
             self.phase = "hover-yaw-center"
             ch[4] = RC_HIGH
             ch[3] = clamp_rc(-0.70 if yaw > 0.08 else 0.0)
-        elif t < 16.5:
+        elif t < 11.0:
             self.phase = "hover-settle"
             ch[4] = RC_HIGH
         elif self.t_return_start is None:
@@ -155,7 +157,10 @@ class UnalaskaScenario:
                 if dt_ret > 4.0 and speed < 0.45 and bz[2] > 0.95 and last_pwm[3] <= 1050 and last_pwm[0] > 1100:
                     self.t_hover_settled = t
             elif t - self.t_hover_settled < 2.0:
-                self.phase = "hover-post-return"
+                self.phase = "hover-post-return-climb"
+                ch[6] = clamp_rc(0.85)
+            elif t - self.t_hover_settled < 5.0:
+                self.phase = "hover-post-return-hold"
             else:
                 self.phase = "disarm-final"
                 ch[4] = RC_LOW
@@ -215,8 +220,12 @@ def run_guest(folder, exe, token):
             # Collect live metrics
             if scenario.phase == "hover-yaw-left":
                 scenario.yaw_swivel_seen = max(scenario.yaw_swivel_seen, abs(widths[4] - 1500))
+            if scenario.phase in ("transition-fwd", "fw-cruise-settle"):
+                scenario.min_trans_z = min(scenario.min_trans_z, state["position"][2])
             if scenario.phase == "fw-fast-handsoff":
                 scenario.fast_gy.append(state["angular_velocity"][1])
+            if scenario.phase == "hover-post-return-hold":
+                scenario.post_hover_gy.append(state["angular_velocity"][1])
             bx_now, _, bz_now = quat_body_axes(state["quaternion_wxyz"])
             vel_now = state["linear_velocity"]
             u_body_now = vel_now[0] * bx_now[0] + vel_now[1] * bx_now[1] + vel_now[2] * bx_now[2]
@@ -233,6 +242,7 @@ def run_guest(folder, exe, token):
                 break
 
         gy_p2p = (max(scenario.fast_gy) - min(scenario.fast_gy)) if scenario.fast_gy else 999.0
+        post_gy_p2p = (max(scenario.post_hover_gy) - min(scenario.post_hover_gy)) if scenario.post_hover_gy else 999.0
         summary = dict(
             completed=(finish is not None),
             t_fw_enter=scenario.t_fw_enter,
@@ -240,9 +250,11 @@ def run_guest(folder, exe, token):
             t_hover_settled=scenario.t_hover_settled,
             max_yaw_left_deg=round(math.degrees(scenario.max_yaw_left), 1),
             yaw_swivel_us=scenario.yaw_swivel_seen,
+            min_trans_z_m=round(scenario.min_trans_z, 2),
             trans_bank_deg=round(math.degrees(scenario.trans_bank_seen), 1),
             max_speed_m_s=round(scenario.max_speed, 2),
             fast_handsoff_gy_p2p_rad_s=round(gy_p2p, 3),
+            post_hover_gy_p2p_rad_s=round(post_gy_p2p, 3),
             min_bz_z_inverted=round(scenario.min_bz_z, 3),
             max_bx_z_pullup=round(scenario.max_bx_z, 3),
             fw_ticks_checked=scenario.fw_ticks,
@@ -252,9 +264,11 @@ def run_guest(folder, exe, token):
         assert summary["completed"], "Scenario did not finish all phases"
         assert summary["yaw_swivel_us"] >= 80, f"Tail yaw swivel too small: {summary['yaw_swivel_us']}"
         assert summary["max_yaw_left_deg"] >= 20.0, f"Hover yaw too small: {summary['max_yaw_left_deg']}"
+        assert summary["min_trans_z_m"] >= 1.5, f"Low-altitude transition dropped too low: {summary['min_trans_z_m']}"
         assert summary["trans_bank_deg"] >= 5.0, f"Low-speed transition bank too small: {summary['trans_bank_deg']}"
         assert summary["max_speed_m_s"] >= 22.0, f"Fast pass too slow: {summary['max_speed_m_s']}"
         assert summary["fast_handsoff_gy_p2p_rad_s"] <= 0.35, f"High-speed pitch oscillation: {summary['fast_handsoff_gy_p2p_rad_s']}"
+        assert summary["post_hover_gy_p2p_rad_s"] <= 0.35, f"Post-return hover pitch oscillation: {summary['post_hover_gy_p2p_rad_s']}"
         assert summary["min_bz_z_inverted"] <= -0.75, f"Did not roll inverted: {summary['min_bz_z_inverted']}"
         assert summary["max_bx_z_pullup"] >= 0.65, f"Did not pull up vertical: {summary['max_bx_z_pullup']}"
         assert summary["fw_ticks_checked"] >= 5000, f"Too few FW ticks: {summary['fw_ticks_checked']}"
