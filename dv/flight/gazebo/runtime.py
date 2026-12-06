@@ -32,6 +32,8 @@ class Runtime:
         self.client = None
         self.client_log = None
         self.child = None
+        self.viewer = None
+        self.gui_cmd = None
 
     def execute(self, *args, **kwargs):
         return subprocess.run(["docker", "exec", self.name, "/ros_entrypoint.sh", *args],
@@ -152,10 +154,10 @@ class Runtime:
                 # Keep Gazebo's transport-aware scrubber and playback controls.
                 gui_config = self.output + "/playback.config"
                 self.execute("python3", GZ + "/playback_layout.py", gui_config)
+            self.gui_cmd = ["docker", "exec", self.name, "/ros_entrypoint.sh", *gui_cpu, "gz", "sim",
+                            "-g", "--gui-config", gui_config]
             self.guilog = (self.folder / "gui.log").open("wb")
-            self.viewer = subprocess.Popen(["docker", "exec", self.name, "/ros_entrypoint.sh", *gui_cpu, "gz", "sim",
-                                            "-g", "--gui-config", gui_config],
-                                           stdout=self.guilog, stderr=subprocess.STDOUT)
+            self.viewer = subprocess.Popen(self.gui_cmd, stdout=self.guilog, stderr=subprocess.STDOUT)
 
     def connect(self):
         self.client_log = (self.folder / "client.log").open("wb")
@@ -164,10 +166,20 @@ class Runtime:
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.client_log)
 
     def follow(self):
-        result = self.execute("gz", "service", "-s", "/gui/follow", "--reqtype", "gz.msgs.StringMsg",
-                              "--reptype", "gz.msgs.Boolean", "--timeout", "15000", "--req",
-                              'data: "stallion"', text=True, capture_output=True)
-        if "true" not in result.stdout:
+        for attempt in range(3):
+            result = self.execute("gz", "service", "-s", "/gui/follow", "--reqtype", "gz.msgs.StringMsg",
+                                  "--reptype", "gz.msgs.Boolean", "--timeout", "15000", "--req",
+                                  'data: "stallion"', text=True, capture_output=True)
+            if "true" in result.stdout:
+                break
+            if self.viewer and self.viewer.poll() is not None and attempt < 2:
+                # Transient WSL2 NVIDIA D3D12 GLX segfault on Qt init: retry once, then fall back to software GL.
+                extra = ["-e", "LIBGL_ALWAYS_SOFTWARE=1", "-e", "GALLIUM_DRIVER=llvmpipe"] if attempt == 1 else []
+                retry_cmd = ["docker", "exec", *extra, *self.gui_cmd[2:]]
+                self.guilog.write(f"\n--- GUI exited ({self.viewer.returncode}), retrying (attempt {attempt + 2}) ---\n".encode())
+                self.guilog.flush()
+                self.viewer = subprocess.Popen(retry_cmd, stdout=self.guilog, stderr=subprocess.STDOUT)
+                continue
             raise RuntimeError("Gazebo GUI did not acknowledge the aircraft follow target")
         # Harmonic has separate position and orientation gains. Set both
         # when following a fast-moving model or the camera trails far behind.

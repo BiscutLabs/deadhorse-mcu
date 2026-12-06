@@ -1,7 +1,9 @@
 """Continuous 500 Hz Gazebo plant. Each instance owns one localhost UDP endpoint."""
+import hashlib
 import math
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import struct
 import subprocess
@@ -124,21 +126,51 @@ class LivePlant:
         rt = self.runtime
         write_world(world, self.token, self.navigation, rural=rt.rural, airframe=self.airframe)
         publish=["-p", f"127.0.0.1::{PORT}/udp"] if publish_port else []
+        if rt.gui:
+            print("  starting Gazebo container...", flush=True)
         rt.start([*publish, "-e", "LP_NUM_THREADS=2"])
         if rt.rural:
+            if rt.gui:
+                print("  building rural airfield scenery...", flush=True)
             rt.execute("python3", GZ + "/rural_airfield.py", rt.output + "/rural")
-        target=rt.output+"/plugin"
-        with (self.folder / "compile.log").open("w") as log:
-            rt.execute("cmake","-S",GZ,"-B",target,"-DCMAKE_BUILD_TYPE=Release",
-                       stdout=log,stderr=subprocess.STDOUT)
-            rt.execute("cmake","--build",target,"--target","stallion-plant","-j2",
-                       stdout=log,stderr=subprocess.STDOUT)
+        plugin_key = hashlib.sha256(b"".join((HERE / n).read_bytes() for n in (
+            "CMakeLists.txt", "stallion_system.cc", "unalaska_forces.hh", "live_link.hh", "environment.json"
+        ))).hexdigest()[:16]
+        cached_so = self.folder.parent / ".plugin-cache" / plugin_key / "libstallion-plant.so"
+        local_plugin = self.folder / "plugin"
+        if cached_so.is_file():
+            if rt.gui:
+                print(f"  using cached physics plugin ({plugin_key})...", flush=True)
+            local_plugin.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cached_so, local_plugin / "libstallion-plant.so")
+        else:
+            if rt.gui:
+                print(f"  compiling physics plugin ({plugin_key}, first run takes ~60 s)...", flush=True)
+            target = rt.output + "/plugin"
+            with (self.folder / "compile.log").open("w") as log:
+                rt.execute("cmake", "-S", GZ, "-B", target, "-DCMAKE_BUILD_TYPE=Release",
+                           stdout=log, stderr=subprocess.STDOUT)
+                rt.execute("cmake", "--build", target, "--target", "stallion-plant", "-j2",
+                           stdout=log, stderr=subprocess.STDOUT)
+            built_so = local_plugin / "libstallion-plant.so"
+            if built_so.is_file():
+                cached_so.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cached_so.with_name(f".{cached_so.name}.{secrets.token_hex(4)}.tmp")
+                try:
+                    shutil.copy2(built_so, tmp)
+                    tmp.replace(cached_so)
+                except BaseException:
+                    tmp.unlink(missing_ok=True)
+                    raise
+        if rt.gui:
+            print("  launching Gazebo server and GUI...", flush=True)
         rt.launch(live_world=world, external_clock=publish_port)
         if rt.gui:
             rt.follow()
             rt.verify_view([0,0,.1])
             if rt.rural:
                 rt.record_renderer()
+            print("  Gazebo GUI ready!", flush=True)
 
     def connect(self, port):
         self.sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
