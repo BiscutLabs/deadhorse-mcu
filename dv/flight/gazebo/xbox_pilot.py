@@ -90,6 +90,10 @@ def valid_report(raw, profile=PROFILE):
             tuple(raw[:6]) != (32767,)*6)
 
 
+def is_menu(raw, profile=PROFILE):
+    return valid_report(raw, profile) and bool(raw[1] & 0x0010 if profile == XINPUT else raw[6] & 0x0080)
+
+
 @dataclass
 class XboxPilot:
     """A callable receiver source. record(row) can journal every poll, including loss."""
@@ -104,6 +108,7 @@ class XboxPilot:
     def __post_init__(self):
         if self.reader is None:
             self.reader = WinMMPad(self.slot)
+        self.reset_ticks = 0
         self.reset_arm()
         self.last_reading = None
         self.profile = None
@@ -117,33 +122,39 @@ class XboxPilot:
     def consume(self, seconds, raw, phase=None, profile=PROFILE):
         if profile != self.profile:
             self.reset_arm()
+            self.reset_ticks = 0
         self.profile = profile
         valid = valid_report(raw, profile) and (not self.assisted or profile == XINPUT)
         if not valid:
             self.reset_arm()
+            self.reset_ticks = 0
             label, pilot = "controller-lost", None
         else:
             if profile == XINPUT:
                 _, buttons, left_trigger, trigger, left_x, left_y, right_x, right_y = raw
-                a, b = bool(buttons & 0x1000), bool(buttons & 0x2000)
+                a, b, menu = bool(buttons & 0x1000), bool(buttons & 0x2000), bool(buttons & 0x0010)
                 throttle = trigger/255.
                 def signed(v):
                     return stick_position(v/(32768. if v<0 else 32767.))
                 roll, pitch, yaw = signed(right_x),signed(right_y),-signed(left_x)
             else:
                 left_x, _, _, trigger, right_y, right_x, buttons, _ = raw
-                a, b = bool(buttons & 1), bool(buttons & 2)
+                a, b, menu = bool(buttons & 1), bool(buttons & 2), bool(buttons & 0x0080)
                 throttle = trigger/65535.
                 def unsigned(v):
                     return stick_position((v-32767.5)/32767.5)
                 roll, pitch, yaw = unsigned(right_x),-unsigned(right_y),-unsigned(left_x)
+            if menu:
+                self.reset_ticks = 10
+            elif self.reset_ticks > 0:
+                self.reset_ticks -= 1
             # The MCU needs CH3 <=240 twice, first with switch low, then high.
             # 4% caps the low-throttle arm request below that receiver threshold.
             low = throttle <= .04
             if self.assisted:
                 low = trigger <= 10 and left_trigger <= 10
             was_armed = self.armed
-            if b:
+            if b or menu or self.reset_ticks > 0:
                 self.armed = False
             elif self.previous_a is False and a and low and self.arm_low:
                 self.armed = True
@@ -161,7 +172,7 @@ class XboxPilot:
                 yaw_left = float(bool(buttons & 0x0100)) - float(bool(buttons & 0x0200)) if self.bumper_yaw else -signed(right_x)
                 pilot = AssistedDemand(signed(left_x),signed(left_y),yaw_left,climb,
                                        self.armed,y_button_level=self.y_level if self.vtol else None,
-                                       acro=self.acro and self.vtol)
+                                       acro=self.acro and self.vtol,sim_reset=self.reset_ticks > 0)
             else:
                 pilot = Pilot(roll=roll,pitch=pitch,throttle=throttle,yaw=yaw,armed=self.armed)
             label = "armed" if self.armed else "disarmed"
@@ -195,11 +206,11 @@ def _controller_samples(reader, period, max_age_ns, stop, clock):
         seq += 1
         identity = getattr(reader, "identity", None)
         profile = getattr(reader,"profile",PROFILE)
-        if (not valid_report(raw,profile) or (raw[1]&0x2000 if profile==XINPUT else raw[6]&2)
+        if (not valid_report(raw,profile) or (raw[1]&0x2010 if profile==XINPUT else raw[6]&0x82)
                 or (previous is not None and (profile!=previous_profile or identity!=previous_identity))
                 or end-start >= max_age_ns or
                 (previous is not None and end-previous >= max_age_ns)):
-            # Preserve a transient disconnect or B between two receiver ticks.
+            # Preserve a transient disconnect, B, or Menu press between two receiver ticks.
             cut = dict(seq=seq, raw=list(raw) if raw is not None else None,
                        identity=identity, started_ns=start, finished_ns=end,
                        previous_started_ns=previous, profile=profile, previous_profile=previous_profile,
@@ -310,6 +321,10 @@ class BackgroundXbox:
         expired = age is None or age >= self.max_age_ns
         if expired or cut_seq != self.seen_cut:
             self.mapper.reset_arm()
+            if not expired and cut and is_menu(cut["raw"], cut["profile"]):
+                self.mapper.reset_ticks = 10
+            else:
+                self.mapper.reset_ticks = 0
         self.seen_cut = cut_seq
         label, pilot = self.mapper.consume(seconds,None if expired else raw,profile=profile)
         self.last_reading = dict(self.mapper.last_reading, identity=identity, host_ns=stamp, read_ns=stamp,

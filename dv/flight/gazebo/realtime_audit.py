@@ -200,6 +200,8 @@ def audit(folder, meta):
             if kind == "go":
                 go = row["host_ns"]
                 continue
+            if kind == "sim_reset":
+                continue
             if kind == "gamepad":
                 require(xbox is not None, "unexpected gamepad journal for scripted pilot")
                 xbox.poll(row)

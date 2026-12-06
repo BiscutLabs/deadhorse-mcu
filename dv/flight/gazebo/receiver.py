@@ -6,6 +6,7 @@ import math
 LOW = 172
 CENTER = 992
 HIGH = 1811
+SIM_RESET_CHANNEL = 300
 
 
 def crc8(data):
@@ -58,11 +59,15 @@ class AssistedDemand:
     cruise_requested: bool = False
     y_button_level: bool | None = None
     acro: bool = False
+    sim_reset: bool = False
 
     def channels(self):
         bit = self.cruise_requested if self.y_button_level is None else self.y_button_level
         mode = HIGH if self.armed and bit else LOW
-        mode_channel = HIGH if self.y_button_level is None else (1680 if self.acro else 1760)
+        if not self.armed and self.sim_reset:
+            mode_channel = SIM_RESET_CHANNEL
+        else:
+            mode_channel = HIGH if self.y_button_level is None else (1680 if self.acro else 1760)
         return (stick(self.right), stick(self.forward), mode, stick(self.yaw_left),
                   HIGH if self.armed else LOW, mode_channel,
                   stick(self.climb), *([CENTER] * 9))

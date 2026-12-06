@@ -44,6 +44,9 @@ class UnalaskaScenario:
         self.t_fast_done = None
         self.t_return_start = None
         self.t_hover_settled = None
+        self.t_reset_start = None
+        self.reset_pos_err = 999.0
+        self.post_reset_max_z = 0.0
         self.max_yaw_left = 0.0
         self.min_bz_z = 1.0
         self.max_bx_z = 0.0
@@ -162,8 +165,26 @@ class UnalaskaScenario:
             elif t - self.t_hover_settled < 5.0:
                 self.phase = "hover-post-return-hold"
             else:
-                self.phase = "disarm-final"
-                ch[4] = RC_LOW
+                if self.t_reset_start is None:
+                    self.t_reset_start = t
+                dt_rst = t - self.t_reset_start
+                if dt_rst < 0.25:
+                    self.phase = "sim-reset-menu"
+                    ch[4] = RC_LOW
+                    ch[5] = 300
+                elif dt_rst < 0.90:
+                    self.phase = "sim-reset-pad"
+                    ch[4] = RC_LOW
+                elif dt_rst < 1.25:
+                    self.phase = "sim-reset-arm"
+                    ch[4] = RC_HIGH
+                elif dt_rst < 3.60:
+                    self.phase = "sim-reset-climb"
+                    ch[4] = RC_HIGH
+                    ch[6] = clamp_rc(0.85)
+                else:
+                    self.phase = "disarm-final"
+                    ch[4] = RC_LOW
 
         # Pack altitude and position/velocity using AssistedRadio's exact CRSF framing
         return self.phase, self.radio.frame_for(ch, state).frame()
@@ -201,6 +222,8 @@ def run_guest(folder, exe, token):
                 receiver_state = history[-1 - 16]
                 phase, frame = scenario.sample(t, receiver_state, last_pwm)
                 if phase != last_phase or tick % 1000 == 0 or (phase == "transition-fwd" and tick % 150 == 0):
+                    if phase == "sim-reset-menu" and last_phase != "sim-reset-menu":
+                        plant.reset_aircraft()
                     last_phase = phase
                     pos = state["position"]
                     vel = state["linear_velocity"]
@@ -226,6 +249,11 @@ def run_guest(folder, exe, token):
                 scenario.fast_gy.append(state["angular_velocity"][1])
             if scenario.phase == "hover-post-return-hold":
                 scenario.post_hover_gy.append(state["angular_velocity"][1])
+            if scenario.phase == "sim-reset-pad":
+                p = state["position"]
+                scenario.reset_pos_err = min(scenario.reset_pos_err, math.hypot(p[0], p[1], p[2] - 0.1))
+            if scenario.phase == "sim-reset-climb":
+                scenario.post_reset_max_z = max(scenario.post_reset_max_z, state["position"][2])
             bx_now, _, bz_now = quat_body_axes(state["quaternion_wxyz"])
             vel_now = state["linear_velocity"]
             u_body_now = vel_now[0] * bx_now[0] + vel_now[1] * bx_now[1] + vel_now[2] * bx_now[2]
@@ -255,6 +283,8 @@ def run_guest(folder, exe, token):
             max_speed_m_s=round(scenario.max_speed, 2),
             fast_handsoff_gy_p2p_rad_s=round(gy_p2p, 3),
             post_hover_gy_p2p_rad_s=round(post_gy_p2p, 3),
+            reset_pad_err_m=round(scenario.reset_pos_err, 3),
+            post_reset_climb_z_m=round(scenario.post_reset_max_z, 2),
             min_bz_z_inverted=round(scenario.min_bz_z, 3),
             max_bx_z_pullup=round(scenario.max_bx_z, 3),
             fw_ticks_checked=scenario.fw_ticks,
@@ -269,6 +299,8 @@ def run_guest(folder, exe, token):
         assert summary["max_speed_m_s"] >= 22.0, f"Fast pass too slow: {summary['max_speed_m_s']}"
         assert summary["fast_handsoff_gy_p2p_rad_s"] <= 0.35, f"High-speed pitch oscillation: {summary['fast_handsoff_gy_p2p_rad_s']}"
         assert summary["post_hover_gy_p2p_rad_s"] <= 0.35, f"Post-return hover pitch oscillation: {summary['post_hover_gy_p2p_rad_s']}"
+        assert summary["reset_pad_err_m"] <= 0.05, f"Menu sim-reset did not return to pad: {summary['reset_pad_err_m']}"
+        assert summary["post_reset_climb_z_m"] >= 1.5, f"Post-reset takeoff failed: {summary['post_reset_climb_z_m']}"
         assert summary["min_bz_z_inverted"] <= -0.75, f"Did not roll inverted: {summary['min_bz_z_inverted']}"
         assert summary["max_bx_z_pullup"] >= 0.65, f"Did not pull up vertical: {summary['max_bx_z_pullup']}"
         assert summary["fw_ticks_checked"] >= 5000, f"Too few FW ticks: {summary['fw_ticks_checked']}"

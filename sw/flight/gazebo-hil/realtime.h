@@ -72,6 +72,17 @@ static void receiver_packet(void) {
     position_receiver(rc_stamp);
 #ifdef GAZEBO_VTOL
     vtol_receiver(rc_stamp);
+    if (stick[4]<600 && stick[2]<=240 && stick[5]>=250 && stick[5]<=350) {
+        /* Explicit host sim-reset while disarmed: zero attitude, heading, nav, and pad altitude. */
+        controller.q[0]=heading_w=Q(1);
+        controller.q[1]=controller.q[2]=controller.q[3]=heading_z=0;
+        for (unsigned i=0;i<3;++i) controller.mah_i[i]=0;
+        nav.samples=0;
+        position_disarm();
+        alt.needs_pad=1; alt.pad_samples=0; alt.observation=0;
+        vtol_disarm();
+        cut=1; arm_edge=low_seen=0; return;
+    }
     if ((!armed && stick[2]>240) || stick[5]<=1400) { cut=1; arm_edge=low_seen=0; return; }
 #else
     if (stick[2]>240 || stick[5]<=1400) { cut=1; arm_edge=low_seen=0; return; }

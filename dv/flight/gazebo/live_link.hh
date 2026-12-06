@@ -66,11 +66,11 @@ class LiveLink {
     int fd = -1;
     uint64_t token, deadline = 0;
     Pulses parked = Parked;
-    uint64_t paceSeq = 0, paceAt = 0, viewSeq = 0;
+    uint64_t paceSeq = 0, paceAt = 0, viewSeq = 0, simResetSeq = 0;
     int fasterPpm = 0;
     sockaddr_in peer{};
     LiveCommand latest{};
-    bool hasPeer = false, withPressure = false, stale = true, enabled = false;
+    bool hasPeer = false, withPressure = false, stale = true, enabled = false, simResetPending = false;
     bool navigationAvailable, withNavigation = false;
     uint64_t receivedNs = 0, frameFloor = 0, resetNs = 0;
     uint32_t rejected = 0, superseded = 0;
@@ -185,6 +185,13 @@ class LiveLink {
                 trackPub.Publish(msg);
                 continue;
             }
+            if (std::memcmp(next.tag,"SLR1",4)==0) {
+                if (next.seq<=simResetSeq ||
+                    std::any_of(std::begin(next.pwm),std::end(next.pwm),[](auto v){return v!=0;})) {++rejected; continue;}
+                simResetSeq=next.seq;
+                simResetPending=true;
+                continue;
+            }
             if (std::memcmp(next.tag,"SLP1",4)!=0 || next.seq<=frameFloor) {++rejected; continue;}
             const bool off=std::all_of(std::begin(next.pwm),std::end(next.pwm),[](auto w){return !w;});
             const bool on=std::all_of(std::begin(next.pwm),std::end(next.pwm),[](auto w){return w>=900 && w<=2100;});
@@ -223,12 +230,17 @@ class LiveLink {
     }
     void reset() {
         std::lock_guard guard(mutex);
-        deadline=receivedNs=paceAt=viewSeq=0;
+        deadline=receivedNs=paceAt=viewSeq=simResetSeq=0;
         fasterPpm=0;
         resetNs=rawNs();
         latest={};
-        stale=true; enabled=false;
+        stale=true; enabled=false; simResetPending=false;
         samples.clear(); states.clear(); pressures.clear(); fixes.clear();
+    }
+    bool consumeReset() {
+        const bool pending = simResetPending;
+        simResetPending = false;
+        return pending;
     }
     Pulses tick(uint64_t /*simNs*/,uint64_t dtNs) {
         uint64_t now=rawNs();

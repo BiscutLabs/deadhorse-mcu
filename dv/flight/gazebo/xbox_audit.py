@@ -34,7 +34,11 @@ def valid_raw(raw, profile=WINMM):
             and raw[6]<=1023 and raw[:6]!=[32767]*6)
 
 def disarm(raw, profile):
-    return bool(raw[1] & 0x2000 if profile==XINPUT else raw[6]&2)
+    return bool(raw[1] & 0x2010 if profile==XINPUT else raw[6]&0x82)
+
+
+def menu(raw, profile):
+    return valid_raw(raw, profile) and bool(raw[1] & 0x0010 if profile==XINPUT else raw[6]&0x80)
 
 
 def demands(raw, profile):
@@ -68,6 +72,7 @@ class XboxReports:
         self.cut = None
         self.previous_x = None
         self.hold_requested = False
+        self.reset_ticks = 0
 
     def identity(self, raw, ident, profile):
         if raw is None: return
@@ -148,6 +153,10 @@ class XboxReports:
             self.previous_a=None
             self.armed=self.previous_low=False
             self.previous_y, self.forward_requested = None, False
+            if not expired and cut and menu(cut["raw"], cut["profile"]):
+                self.reset_ticks = 10
+            else:
+                self.reset_ticks = 0
         self.cut=cut
         return expired
 
@@ -176,6 +185,7 @@ class XboxReports:
             self.previous_y, self.forward_requested = None, False
             self.armed = self.previous_low = False
             self.previous_a = None
+            self.reset_ticks = 0
             check(row["next_radio_seq"] is None and reading["channels"] is None,
                   "controller loss produced receiver channels")
             if self.live: check(reading["phase"]=="controller-lost", "invalid physical loss label")
@@ -193,7 +203,12 @@ class XboxReports:
         else:
             sticks,a,low=demands(raw,profile)
         was_armed = self.armed
-        if disarm(raw,profile): self.armed = False
+        menu_pressed = menu(raw, profile)
+        if menu_pressed:
+            self.reset_ticks = 10
+        elif self.reset_ticks > 0:
+            self.reset_ticks -= 1
+        if disarm(raw,profile) or self.reset_ticks > 0: self.armed = False
         elif a and self.previous_a is False and low and self.previous_low: self.armed = True
         self.previous_a, self.previous_low = a, low and not self.armed
         channels = list(map(channel,sticks))+[1811 if self.armed else 172]+[992]*11
@@ -209,6 +224,8 @@ class XboxReports:
                     self.forward_requested = not self.forward_requested
                 self.previous_y = y
                 channels[2] = 1811 if self.forward_requested else 172
+            if not self.armed and self.reset_ticks > 0:
+                channels[5] = 300
         else:
             x = bool(raw[1] & 0x4000) if profile == XINPUT else bool(raw[6] & 4)
             if not self.armed:

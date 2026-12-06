@@ -75,11 +75,16 @@ def wait_status(link, sequence, events):
 class CameraOrbit:
     """Orbit the Gazebo chase camera around the aircraft using the right Xbox stick."""
     def __init__(self, offset):
-        x, y, z = offset
+        self.initial_offset = tuple(offset)
+        self.reset()
+        self.previous_r3 = False
+
+    def reset(self):
+        x, y, z = self.initial_offset
         self.radius = math.sqrt(x*x + y*y + z*z)
         self.azimuth = math.atan2(y, x)
         self.elevation = math.asin(max(-1., min(1., z / self.radius)))
-        self.previous_r3 = False
+        return self.initial_offset
 
     def update(self, reading, state, dt):
         from xbox_pilot import XINPUT, stick_position
@@ -113,8 +118,38 @@ class CameraOrbit:
                 self.radius * math.sin(self.elevation))
 
 
+class SimReset:
+    """Trigger an in-place Gazebo aircraft reset on rising Xbox Menu button presses."""
+    def __init__(self, cooldown_s=0.5):
+        self.cooldown_s = cooldown_s
+        self.previous_menu = False
+        self.seen_cut_seq = 0
+        self.last_reset_s = -1e9
+
+    def triggered(self, reading, seconds):
+        from xbox_pilot import XINPUT, is_menu
+        if not reading or not reading.get("valid"):
+            self.previous_menu = False
+            return False
+        raw, profile = reading.get("raw"), reading.get("profile", XINPUT)
+        menu_now = is_menu(raw, profile)
+        cut = reading.get("interlock_cut")
+        cut_seq = cut["seq"] if isinstance(cut, dict) else 0
+        cut_menu = False
+        if cut_seq != self.seen_cut_seq:
+            self.seen_cut_seq = cut_seq
+            if isinstance(cut, dict) and is_menu(cut.get("raw"), cut.get("profile", profile)):
+                cut_menu = True
+        edge = (menu_now and not self.previous_menu) or cut_menu
+        self.previous_menu = menu_now
+        if edge and seconds - self.last_reset_s >= self.cooldown_s:
+            self.last_reset_s = seconds
+            return True
+        return False
+
+
 def flight_session(plant, link, duration, pilot_source, events, take_view=None, pilot_period=.02,
-                   fifo_target=PREFILL, playout=None, camera_orbit=None):
+                   fifo_target=PREFILL, playout=None, camera_orbit=None, sim_reset=None):
     import stream_wire as wire
 
     session = link.session
@@ -211,6 +246,12 @@ def flight_session(plant, link, duration, pilot_source, events, take_view=None, 
                     offset = camera_orbit.update(pilot_source.last_reading, state, pilot_period)
                     if offset is not None:
                         plant.camera_offset(*offset)
+                if sim_reset is not None and sim_reset.triggered(pilot_source.last_reading, seconds):
+                    reset_ns = plant.reset_aircraft()
+                    write_event(events, dict(kind="sim_reset", host_ns=reset_ns, flight_s=seconds, source="xbox-menu"))
+                    print(f"{seconds:6.2f}s  sim-reset (Menu)", flush=True)
+                    if camera_orbit is not None:
+                        plant.camera_offset(*camera_orbit.reset())
             if label != phase:
                 print(f"{seconds:6.2f}s  {label}", flush=True)
                 phase = label
@@ -363,10 +404,11 @@ def capture(args, pilot_source=scripted_pilot):
             def take_view():
                 views.append(camera.submit(plant.runtime.snapshot, "airborne"))
             camera_orbit = CameraOrbit(plant.runtime.follow_offset) if (not args.headless and args.source in ("xbox-assisted", "xbox-vtol")) else None
+            sim_reset = SimReset() if args.source.startswith("xbox") and args.source != "xbox-replay" else None
             try:
                 report["flight"] = flight_session(plant, link, args.duration, pilot_source, events,
                                                   take_view if camera else None,fifo_target=args.fifo_target,playout=playout,
-                                                  camera_orbit=camera_orbit)
+                                                  camera_orbit=camera_orbit, sim_reset=sim_reset)
             finally:
                 report["shutdown_rc_observed"] = "flight" in report
                 if not report["shutdown_rc_observed"]:

@@ -15,6 +15,8 @@
 #include <gz/sim/Model.hh>
 #include <gz/sim/System.hh>
 #include <gz/sim/Util.hh>
+#include <gz/sim/components/AngularVelocityCmd.hh>
+#include <gz/sim/components/LinearVelocityCmd.hh>
 #include <gz/transport/Node.hh>
 
 namespace stallion {
@@ -23,6 +25,8 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
                     public gz::sim::ISystemReset {
     gz::transport::Node node;
     gz::transport::Node::Publisher loadsPub;
+    gz::sim::Model model;
+    gz::math::Pose3d initialPose{0, 0, 0.100, 0, 0, 0};
     gz::sim::Link body;
     std::array<gz::sim::Joint, 4> joints;
     std::array<gz::sim::Joint, 3> propJoints;
@@ -33,6 +37,7 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
     unalaska::Actuators actuators;
     double rollImpulse = 0;
     int jammedTilt = 0;
+    unsigned resetHoldSteps = 0;
     bool ready = false;
     double wingVerticalForce = 0, airSpeed = 0;
     std::unique_ptr<LiveLink> live;
@@ -89,7 +94,8 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
             targets=unalaska::Parked;
             actuators.thrust.fill(0);
         }
-        gz::sim::Model model(entity);
+        model = gz::sim::Model(entity);
+        initialPose = gz::sim::worldPose(entity, ecm);
         body = gz::sim::Link(model.LinkByName(ecm, "body"));
         if (!body.Valid(ecm)) throw std::runtime_error("Unalaska body link missing");
         body.EnableVelocityChecks(ecm);
@@ -125,14 +131,52 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
         }
         rollImpulse = 0;
         jammedTilt = 0;
+        resetHoldSteps = 0;
         propAngle.fill(0.0);
         wind = Vec::Zero;
     }
 
     void PreUpdate(const gz::sim::UpdateInfo &update, gz::sim::EntityComponentManager &ecm) override {
         if (!ready || update.paused || update.dt <= std::chrono::nanoseconds::zero()) return;
-        if (live) targets=live->tick(std::chrono::duration_cast<std::chrono::nanoseconds>(update.simTime).count(),
-                                      std::chrono::duration_cast<std::chrono::nanoseconds>(update.dt).count());
+        if (live) {
+            targets=live->tick(std::chrono::duration_cast<std::chrono::nanoseconds>(update.simTime).count(),
+                               std::chrono::duration_cast<std::chrono::nanoseconds>(update.dt).count());
+            if (live->consumeReset()) resetHoldSteps = 15;
+        }
+        if (resetHoldSteps > 0) {
+            --resetHoldSteps;
+            {
+                std::lock_guard lock(mutex);
+                targets = unalaska::Parked;
+                actuators = unalaska::Actuators{};
+                actuators.thrust.fill(0);
+                rollImpulse = 0;
+                jammedTilt = 0;
+                propAngle.fill(0.0);
+                wingVerticalForce = 0;
+                airSpeed = 0;
+            }
+            if (resetHoldSteps > 0) {
+                model.SetWorldPoseCmd(ecm, initialPose);
+                body.SetLinearVelocity(ecm, Vec::Zero);
+                body.SetAngularVelocity(ecm, Vec::Zero);
+            } else {
+                // Remove persistent Gazebo velocity command components so DART releases the body to free flight.
+                ecm.RemoveComponent<gz::sim::components::LinearVelocityCmd>(body.Entity());
+                ecm.RemoveComponent<gz::sim::components::AngularVelocityCmd>(body.Entity());
+                ecm.RemoveComponent<gz::sim::components::WorldLinearVelocityCmd>(body.Entity());
+                ecm.RemoveComponent<gz::sim::components::WorldAngularVelocityCmd>(body.Entity());
+            }
+            for (size_t i = 0; i < joints.size(); ++i) {
+                joints[i].ResetPosition(ecm, {0.0});
+                joints[i].SetVelocity(ecm, {0.0});
+            }
+            for (size_t i = 0; i < propJoints.size(); ++i) {
+                propJoints[i].ResetPosition(ecm, {0.0});
+                propJoints[i].SetVelocity(ecm, {0.0});
+            }
+            return;
+        }
         const double dt = std::chrono::duration<double>(update.dt).count();
         const auto orientation = gz::sim::worldPose(body.Entity(), ecm).Rot();
         Vec air, omega;

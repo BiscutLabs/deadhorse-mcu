@@ -162,3 +162,68 @@ class AssistedPilotTest(unittest.TestCase):
         self.assertIsNotNone(snapped)
         self.assertAlmostEqual(snapped[0], -orbit.radius * math.cos(math.radians(10.)), places=4)
         self.assertAlmostEqual(snapped[1], 0.0, places=4)
+        self.assertEqual(orbit.reset(), (-2.7, -1.25, 0.41))
+
+    def test_xbox_menu_sim_reset_disarms_pulses_ch5_and_audits(self):
+        from realtime import SimReset
+        from xbox_audit import XboxReports
+
+        self.radio = AssistedRadio(
+            XboxPilot(reader=self.reader, assisted=True, vtol=True, bumper_yaw=True, acro=True),
+            vtol=True,
+        )
+        # Arm and latch Y forward request.
+        self.sample()
+        self.assertEqual(self.sample(buttons=0x1000)[4], 1811)
+        self.sample()
+        self.assertEqual(self.sample(buttons=0x8000)[2], 1811)
+        # Pressing Menu (0x0010) immediately disarms, clears Y, and pulses CH5=300 for 10 ticks.
+        ch = self.sample(buttons=0x0010)
+        self.assertEqual((ch[2], ch[4], ch[5]), (172, 172, 300))
+        # Remaining 9 ticks keep CH5=300 and block re-arming with A.
+        for _ in range(9):
+            ch = self.sample(buttons=0x1000)
+            self.assertEqual((ch[4], ch[5]), (172, 300))
+        # After reset window expires, CH5 returns to 1680 and A can arm cleanly again.
+        ch = self.sample()
+        self.assertEqual((ch[4], ch[5]), (172, 1680))
+        self.assertEqual(self.sample(buttons=0x1000)[4], 1811)
+
+        # Independent XboxReports audit agrees across Menu press + brief interlock_cut Menu tap.
+        oracle = XboxReports("xbox-vtol", button_events=True, bumper_yaw=True, acro=True)
+        ident = dict(slot=0, vid=0x045e, pid=0x02e0, axes=5, buttons=16, type=1, subtype=1,
+                     winmm_slot=0, xinput_slot=0,
+                     raw_path=r"\\?\HID#{00001124-0000-1000-8000-00805F9B34FB}&VID_045E&PID_02E0&IG_00#test")
+        self.reader.identity = ident
+        self.radio = AssistedRadio(
+            XboxPilot(reader=self.reader, assisted=True, vtol=True, bumper_yaw=True, acro=True),
+            vtol=True,
+        )
+        sim_reset = SimReset(cooldown_s=0.5)
+        triggers = []
+        cut = None
+        for seq, (t_s, buttons) in enumerate(
+            ((0.0, 0), (0.02, 0x1000), (0.04, 0x0010), (0.06, 0x0010), (0.08, 0)), 1
+        ):
+            self.sample(buttons=buttons)
+            t_ns = 1_000_000_000 + seq * 20_000_000
+            if buttons & 0x0010:
+                cut = dict(seq=seq, raw=list(self.reader.raw), identity=ident,
+                           started_ns=t_ns - 200_000, finished_ns=t_ns - 100_000,
+                           previous_started_ns=t_ns - 20_200_000,
+                           profile=XINPUT, previous_profile=XINPUT, previous_identity=ident)
+            r = dict(self.radio.last_reading, identity=ident,
+                     host_ns=t_ns, read_ns=t_ns, poll_seq=seq,
+                     poll_started_ns=t_ns - 200_000, poll_finished_ns=t_ns - 100_000,
+                     poll_age_ns=200_000, max_age_ns=40_000_000, expired=False, interlock_cut=cut)
+            oracle.poll(dict(reading=r, host_ns=t_ns - 1, poll_end_ns=t_ns,
+                             flight_s=0, next_radio_seq=seq))
+            oracle.pending = None
+            oracle.frames += 1
+            triggers.append(sim_reset.triggered(r, t_s))
+        self.assertEqual(triggers, [False, False, True, False, False])
+        # A brief Menu tap captured only in interlock_cut after cooldown also triggers once.
+        cut2 = dict(seq=99, raw=[99, 0x0010, 0, 0, 0, 0, 0, 0], profile=XINPUT)
+        r_tap = dict(valid=True, profile=XINPUT, raw=[100, 0, 0, 0, 0, 0, 0, 0], interlock_cut=cut2)
+        self.assertTrue(sim_reset.triggered(r_tap, 1.0))
+        self.assertFalse(sim_reset.triggered(r_tap, 1.02))

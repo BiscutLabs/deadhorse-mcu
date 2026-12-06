@@ -115,7 +115,7 @@ class LivePlant:
         self.token = secrets.randbits(63) + 1
         self.sock = None
         self.first = None
-        self.ref = self.last_sent = self.view_seq = 0
+        self.ref = self.last_sent = self.view_seq = self.reset_seq = 0
         self.lock = threading.Lock()
 
     def start_server(self, publish_port=True):
@@ -247,6 +247,14 @@ class LivePlant:
             self.view_seq += 1
             at = time.perf_counter_ns()
             self.sock.send(COMMAND.pack(b"SLV1", self.token, self.view_seq, at, self.ref, *packed, *ZERO[3:]))
+            return at
+
+    def reset_aircraft(self):
+        """Teleport the aircraft back to its initial upright pad pose without resetting sim_ns."""
+        with self.lock:
+            self.reset_seq += 1
+            at = time.perf_counter_ns()
+            self.sock.send(COMMAND.pack(b"SLR1", self.token, self.reset_seq, at, self.ref, *ZERO))
             return at
 
     def close(self):
