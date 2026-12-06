@@ -25,6 +25,8 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
     gz::transport::Node::Publisher loadsPub;
     gz::sim::Link body;
     std::array<gz::sim::Joint, 4> joints;
+    std::array<gz::sim::Joint, 3> propJoints;
+    std::array<double, 3> propAngle{};
     std::mutex mutex;
     Pulses targets = unalaska::Trim;
     Vec wind;
@@ -98,6 +100,12 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
             joints[i].SetEffortLimits(ecm, {{-1., 1.}});
             if (i < 2 || live) joints[i].EnablePositionCheck(ecm);
         }
+        const std::array<const char*,3> propNames{"prop_fl_spin", "prop_fr_spin", "prop_rear_spin"};
+        for (size_t i = 0; i < propJoints.size(); ++i) {
+            propJoints[i] = gz::sim::Joint(model.JointByName(ecm, propNames[i]));
+            if (!propJoints[i].Valid(ecm)) throw std::runtime_error(std::string("Missing joint ") + propNames[i]);
+            propJoints[i].SetEffortLimits(ecm, {{-1., 1.}});
+        }
         ready = (live || node.Advertise("/stallion/pwm", &Plant::pwm, this)) &&
                 node.Advertise("/stallion/roll_impulse", &Plant::impulse, this) &&
                 node.Advertise("/stallion/wind", &Plant::setWind, this) &&
@@ -117,6 +125,7 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
         }
         rollImpulse = 0;
         jammedTilt = 0;
+        propAngle.fill(0.0);
         wind = Vec::Zero;
     }
 
@@ -143,11 +152,23 @@ class Plant final : public gz::sim::System, public gz::sim::ISystemConfigure,
         w.torque.X() += impulse/dt;
         body.AddWorldWrench(ecm, orientation.RotateVector(w.force), orientation.RotateVector(w.torque));
         // The hinge frame Y follows the surface span. Negative angle puts the
-        // trailing edge down. Forward tail tilt is positive about body Y.
+        // trailing edge down. Tail tilt swivels backward/down about -Y into pusher orientation.
         for (size_t i = 0; i < joints.size(); ++i) {
             const double angle = actuators.angle[i];
             joints[i].ResetPosition(ecm, {i < 2 ? angle : -angle});
             joints[i].SetVelocity(ecm, {0.0});
+        }
+        const std::array<double, 3> maxT{unalaska::FrontMaxThrust, unalaska::FrontMaxThrust, unalaska::RearMaxThrust};
+        const std::array<double, 3> spinDir{1.0, -1.0, actuators.thrust[2] >= 0.0 ? 1.0 : -1.0};
+        for (size_t i = 0; i < propJoints.size(); ++i) {
+            const double mag = std::abs(actuators.thrust[i]);
+            if (mag > 0.08) {
+                // Visual spin rate stays below 30 Hz two-blade Nyquist aliasing while tracking throttle & direction.
+                const double omegaVis = 37.0 * (0.25 + 0.75 * mag / maxT[i]);
+                propAngle[i] = std::fmod(propAngle[i] + spinDir[i] * omegaVis * dt, 2.0 * Pi);
+            }
+            propJoints[i].ResetPosition(ecm, {propAngle[i]});
+            propJoints[i].SetVelocity(ecm, {0.0});
         }
     }
 

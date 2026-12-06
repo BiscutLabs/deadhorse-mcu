@@ -15,7 +15,7 @@ from audit_capture import check as audit
 from rtl_link import RtlLink, SilLink
 from runtime import BUILD, GZ, HERE, IMAGE, ROOT, Runtime
 
-TRIM = [1394, 1394, 1250, 1000, 1500, 1500, 1500, 1500, 1500]
+TRIM = [1394, 1394, 1624, 1000, 1500, 1500, 1500, 1500, 1500]
 KICK_FRAME = 100
 DEFAULT_STEPS = 2000
 

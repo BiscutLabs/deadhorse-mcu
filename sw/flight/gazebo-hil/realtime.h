@@ -290,12 +290,25 @@ static void update_actuators(void) {
 #endif
 #ifdef GAZEBO_ALTITUDE
     alt.saturated=0;
+#ifdef GAZEBO_VTOL
+    for (unsigned i=0;i<2;++i)
+        if (out.motor[i]<=50 || out.motor[i]>=2044) alt.saturated=1;
+    if (out.motor[2]<=1050 || out.motor[2]>=2044) alt.saturated=1;
+#else
     for (unsigned i=0;i<3;++i)
         if (out.motor[i]<=50 || out.motor[i]>=2044) alt.saturated=1;
+#endif
 #ifdef GAZEBO_POSITION
     nav.limited=alt.saturated;
 #endif
-    if (!altitude_active() && stick[2]<=240) for (unsigned i=0;i<3;++i) out.motor[i]=48;
+    if (!altitude_active() && stick[2]<=240) {
+        out.motor[0]=48; out.motor[1]=48;
+#ifdef GAZEBO_VTOL
+        out.motor[2]=1048; /* bidirectional rear ESC neutral (1500 us = stopped) */
+#else
+        out.motor[2]=48;
+#endif
+    }
 #else
     if (stick[2]<=240) for (unsigned i=0;i<3;++i) out.motor[i]=48;
 #endif

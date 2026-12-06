@@ -98,15 +98,15 @@ class UnalaskaScenario:
                 self.y_toggled_fwd = True
             ch[2] = RC_HIGH if self.vtol_high else RC_LOW
 
-            # Detect pure fixed-wing latch (front motors OFF and tail locked 90 deg)
-            in_fw = (last_pwm[0] == 1000 and last_pwm[1] == 1000 and last_pwm[3] == 2000)
+            # Detect pure fixed-wing latch (front motors OFF, tail locked 90 deg back, wing-borne speed)
+            in_fw = (last_pwm[0] == 1000 and last_pwm[1] == 1000 and last_pwm[3] == 2000 and u_body >= 13.0)
             if in_fw and self.t_fw_enter is None:
                 self.t_fw_enter = t
 
             if self.t_fw_enter is None:
                 self.phase = "transition-fwd"
-                # Test early transition bank authority once moving > 6 m/s
-                if 6.0 < u_body < 12.5:
+                # Test early transition bank authority once moving > 3.5 m/s
+                if 3.5 < u_body < 12.5:
                     ch[0] = clamp_rc(0.45)
                     self.trans_bank_seen = max(self.trans_bank_seen, abs(roll))
             else:
@@ -177,7 +177,7 @@ def run_guest(folder, exe, token):
         history = deque(plant.recv() for _ in range(30))
         prev = history[-1]["seq"]
         scenario = UnalaskaScenario()
-        last_pwm = [1000, 1000, 1000, 1000, 1500, 1500, 1500, 1500, 1500]
+        last_pwm = [1000, 1000, 1500, 1000, 1500, 1500, 1500, 1500, 1500]
         last_phase = None
         finish = None
 
@@ -222,9 +222,10 @@ def run_guest(folder, exe, token):
             u_body_now = vel_now[0] * bx_now[0] + vel_now[1] * bx_now[1] + vel_now[2] * bx_now[2]
             in_recovery = (scenario.phase == "return-from-inverted" and bz_now[2] < 0.70 and u_body_now > 9.5)
             if (scenario.t_fw_enter is not None and scenario.t_return_start is None) or in_recovery:
-                # Every single tick in fixed-wing AND inverted recovery MUST have ZERO tilt-vectoring!
+                # Every single tick in fixed-wing AND inverted recovery MUST have ZERO tilt-vectoring
+                # AND reversed rear pusher spin (widths[2] <= 1500)!
                 scenario.fw_ticks += 1
-                if widths[0] != 1000 or widths[1] != 1000 or widths[3] != 2000 or widths[4] != 1500:
+                if widths[0] != 1000 or widths[1] != 1000 or widths[2] > 1500 or widths[3] != 2000 or widths[4] != 1500:
                     if len(scenario.fw_violations) < 5:
                         scenario.fw_violations.append((t, scenario.phase, widths[:7]))
 

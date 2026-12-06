@@ -52,12 +52,8 @@
           <material><ambient>0.10 0.10 0.12 1</ambient><diffuse>0.14 0.14 0.16 1</diffuse></material></visual>
         <visual name="front_left_mount"><pose>0.136 0.250 0.024 0 0 0</pose><geometry><cylinder><radius>0.018</radius><length>0.032</length></cylinder></geometry>
           <material><diffuse>0.95 0.48 0.08 1</diffuse></material></visual>
-        <visual name="front_left_prop"><pose>0.136 0.250 0.044 0 0 0.35</pose><geometry><ellipsoid><radii>0.102 0.012 0.004</radii></ellipsoid></geometry>
-          <material><diffuse>0.10 0.10 0.11 1</diffuse></material></visual>
         <visual name="front_right_mount"><pose>0.136 -0.250 0.024 0 0 0</pose><geometry><cylinder><radius>0.018</radius><length>0.032</length></cylinder></geometry>
           <material><diffuse>0.95 0.48 0.08 1</diffuse></material></visual>
-        <visual name="front_right_prop"><pose>0.136 -0.250 0.044 0 0 -0.35</pose><geometry><ellipsoid><radii>0.102 0.012 0.004</radii></ellipsoid></geometry>
-          <material><diffuse>0.10 0.10 0.11 1</diffuse></material></visual>
         <!-- Approximate rear carbon tail boom -->
         <visual name="rear_carbon_rod"><pose>-0.282 0 0.010 0 1.5707963 0</pose><geometry><cylinder><radius>0.006</radius><length>0.095</length></cylinder></geometry>
           <material><ambient>0.10 0.10 0.12 1</ambient><diffuse>0.14 0.14 0.16 1</diffuse></material></visual>
@@ -80,8 +76,28 @@
         <inertial><mass>0.001</mass><inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia></inertial>
         <visual name="housing"><pose>0 0 0.014 0 0 0</pose><geometry><cylinder><radius>0.018</radius><length>0.032</length></cylinder></geometry>
           <material><diffuse>0.96 0.45 0.08 1</diffuse></material></visual>
-        <visual name="prop"><pose>0 0 0.034 0 0 0.45</pose><geometry><ellipsoid><radii>0.102 0.012 0.004</radii></ellipsoid></geometry>
-          <material><diffuse>0.09 0.10 0.11 1</diffuse></material></visual>
+      </link>
+      <!-- Spinning visual propellers (driven proportional to actual motor thrust) -->
+      <link name="prop_fl"><pose>0.136 0.250 0.044 0 0 0</pose>
+        <inertial><mass>0.0005</mass><inertia><ixx>0.000005</ixx><iyy>0.000005</iyy><izz>0.000005</izz></inertia></inertial>
+        <visual name="blade"><geometry><ellipsoid><radii>0.102 0.013 0.004</radii></ellipsoid></geometry>
+          <material><diffuse>0.10 0.10 0.12 1</diffuse></material></visual>
+        <visual name="hub"><geometry><cylinder><radius>0.010</radius><length>0.010</length></cylinder></geometry>
+          <material><diffuse>0.82 0.84 0.86 1</diffuse></material></visual>
+      </link>
+      <link name="prop_fr"><pose>0.136 -0.250 0.044 0 0 0</pose>
+        <inertial><mass>0.0005</mass><inertia><ixx>0.000005</ixx><iyy>0.000005</iyy><izz>0.000005</izz></inertia></inertial>
+        <visual name="blade"><geometry><ellipsoid><radii>0.102 0.013 0.004</radii></ellipsoid></geometry>
+          <material><diffuse>0.10 0.10 0.12 1</diffuse></material></visual>
+        <visual name="hub"><geometry><cylinder><radius>0.010</radius><length>0.010</length></cylinder></geometry>
+          <material><diffuse>0.82 0.84 0.86 1</diffuse></material></visual>
+      </link>
+      <link name="prop_rear"><pose>-0.324 0 0.044 0 0 0</pose>
+        <inertial><mass>0.0005</mass><inertia><ixx>0.000005</ixx><iyy>0.000005</iyy><izz>0.000005</izz></inertia></inertial>
+        <visual name="blade"><geometry><ellipsoid><radii>0.102 0.013 0.004</radii></ellipsoid></geometry>
+          <material><diffuse>0.10 0.10 0.12 1</diffuse></material></visual>
+        <visual name="hub"><geometry><cylinder><radius>0.010</radius><length>0.010</length></cylinder></geometry>
+          <material><diffuse>0.82 0.84 0.86 1</diffuse></material></visual>
       </link>
       <!-- Articulated left and right elevons along the CAD hinge line -->
       <link name="elevon_l_link"><pose>-0.136 0.200 -0.016 0 0 -0.38</pose>
@@ -94,10 +110,14 @@
         <visual name="surface"><pose>-0.025 0 0 0 0 0</pose><geometry><box><size>0.050 0.138 0.008</size></box></geometry>
           <material><diffuse>0.22 0.42 0.56 1</diffuse></material></visual>
       </link>
-      <joint name="tail_tilt" type="revolute"><parent>body</parent><child>tail_tilt_link</child><axis><xyz>0 1 0</xyz><limit><lower>0</lower><upper>1.5708</upper></limit></axis></joint>
+      <!-- Swivel rear motor backward & down (-Y axis: +Z up -> -X behind tail) to become a pusher prop -->
+      <joint name="tail_tilt" type="revolute"><parent>body</parent><child>tail_tilt_link</child><axis><xyz>0 -1 0</xyz><limit><lower>0</lower><upper>1.5708</upper></limit></axis></joint>
       <joint name="tail_yaw" type="revolute"><parent>tail_tilt_link</parent><child>tail_pod</child><axis><xyz>1 0 0</xyz><limit><lower>-0.262</lower><upper>0.262</upper></limit></axis></joint>
       <joint name="elevon_l" type="revolute"><parent>body</parent><child>elevon_l_link</child><axis><xyz>0 1 0</xyz><limit><lower>-0.437</lower><upper>0.437</upper></limit></axis></joint>
       <joint name="elevon_r" type="revolute"><parent>body</parent><child>elevon_r_link</child><axis><xyz>0 1 0</xyz><limit><lower>-0.437</lower><upper>0.437</upper></limit></axis></joint>
+      <joint name="prop_fl_spin" type="revolute"><parent>body</parent><child>prop_fl</child><axis><xyz>0 0 1</xyz></axis></joint>
+      <joint name="prop_fr_spin" type="revolute"><parent>body</parent><child>prop_fr</child><axis><xyz>0 0 1</xyz></axis></joint>
+      <joint name="prop_rear_spin" type="revolute"><parent>tail_pod</parent><child>prop_rear</child><axis><xyz>0 0 1</xyz></axis></joint>
       <plugin filename="libstallion-plant.so" name="stallion::Plant"><airframe>unalaska</airframe></plugin>
       <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
         <dimensions>3</dimensions><odom_publish_frequency>1000</odom_publish_frequency>
