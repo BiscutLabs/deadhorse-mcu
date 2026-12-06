@@ -100,16 +100,16 @@
         <visual name="hub"><geometry><cylinder><radius>0.010</radius><length>0.010</length></cylinder></geometry>
           <material><diffuse>0.82 0.84 0.86 1</diffuse></material></visual>
       </link>
-      <!-- Articulated left and right elevons along the CAD hinge line -->
-      <link name="elevon_l_link"><pose>-0.136 0.200 -0.016 0 0 -0.38</pose>
+      <!-- Articulated left and right elevons aligned flush with the swept wing trailing edge (+11.2 deg L / -11.2 deg R) -->
+      <link name="elevon_l_link"><pose>-0.194 0.215 -0.0185 0.045 0 0.195</pose>
         <inertial><mass>0.001</mass><inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia></inertial>
-        <visual name="surface"><pose>-0.025 0 0 0 0 0</pose><geometry><box><size>0.050 0.138 0.008</size></box></geometry>
-          <material><diffuse>0.22 0.42 0.56 1</diffuse></material></visual>
+        <visual name="surface"><pose>-0.020 0 0 0 0 0</pose><geometry><box><size>0.040 0.168 0.005</size></box></geometry>
+          <material><diffuse>0.22 0.42 0.56 1</diffuse><pbr><metal><metalness>0.08</metalness><roughness>0.36</roughness></metal></pbr></material></visual>
       </link>
-      <link name="elevon_r_link"><pose>-0.136 -0.200 -0.016 0 0 0.38</pose>
+      <link name="elevon_r_link"><pose>-0.194 -0.215 -0.0185 -0.045 0 -0.195</pose>
         <inertial><mass>0.001</mass><inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia></inertial>
-        <visual name="surface"><pose>-0.025 0 0 0 0 0</pose><geometry><box><size>0.050 0.138 0.008</size></box></geometry>
-          <material><diffuse>0.22 0.42 0.56 1</diffuse></material></visual>
+        <visual name="surface"><pose>-0.020 0 0 0 0 0</pose><geometry><box><size>0.040 0.168 0.005</size></box></geometry>
+          <material><diffuse>0.22 0.42 0.56 1</diffuse><pbr><metal><metalness>0.08</metalness><roughness>0.36</roughness></metal></pbr></material></visual>
       </link>
       <!-- Swivel rear motor backward & down (-Y axis: +Z up -> -X behind tail) to become a pusher prop -->
       <joint name="tail_tilt" type="revolute"><parent>body</parent><child>tail_tilt_link</child><axis><xyz>0 -1 0</xyz><limit><lower>0</lower><upper>1.5708</upper></limit></axis></joint>
