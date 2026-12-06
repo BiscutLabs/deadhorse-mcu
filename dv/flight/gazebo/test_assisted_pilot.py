@@ -227,3 +227,26 @@ class AssistedPilotTest(unittest.TestCase):
         r_tap = dict(valid=True, profile=XINPUT, raw=[100, 0, 0, 0, 0, 0, 0, 0], interlock_cut=cut2)
         self.assertTrue(sim_reset.triggered(r_tap, 1.0))
         self.assertFalse(sim_reset.triggered(r_tap, 1.02))
+
+    def test_extended_gnss_range_0x5a7_encoding_hysteresis_and_audit(self):
+        radio = AssistedRadio(vtol=True, extended_range=True)
+        previous, scale = (None, GNSS_EMPTY, 0), 0
+        for i, (x, vx, marker, pos, speed) in enumerate((
+            (2., .5, 0x5a5, 1074, 1074),
+            (120., 12., 0x5a6, 1144, 1504),
+            (950., 28., 0x5a7, 1262, 1584),
+            (-2800., -32., 0x5a7, 324, 384),
+            (850., 18., 0x5a7, 1236, 1384),
+            (700., 15., 0x5a6, 1724, 1624),
+            (4100., 0., 0x5a7, 1024, 1024),
+        )):
+            state = sensors((i + 1) * 100_000_000, gnss_east_m=x, gnss_east_m_s=vx)
+            _, cmd = radio.sample_pilot(0, state)
+            c = rc_channels(cmd.frame())
+            self.assertEqual((c[7], c[11], c[13]), (marker, pos, speed))
+            self.assertEqual(c[15], 0 if i == 6 else i + 1)
+            scale = wide_fix_format(state, previous[0], scale, extended=True)
+            previous, expected = receiver_gnss(state, previous, dict(radio.diagnostics,
+                                               gnss_word=list(radio.gnss_word)), scale)
+            self.assertEqual(c[11:], expected)
+            self.assertEqual(scale, {0x5a5: 0, 0x5a6: 1, 0x5a7: 2}[c[7]])

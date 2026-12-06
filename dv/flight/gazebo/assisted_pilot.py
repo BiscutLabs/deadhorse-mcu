@@ -59,14 +59,16 @@ def scripted(seconds, scenario=SCENARIO):
 
 
 class AssistedRadio:
-    def __init__(self, gamepad=None, scenario=SCENARIO, vtol=False):
+    def __init__(self, gamepad=None, scenario=SCENARIO, vtol=False, extended_range=False):
         self.gamepad = gamepad
         self.scenario = scenario
         self.pressure = AltitudeRadio()
         self.gnss_stamp = None
         self.gnss_counter = 0
         self.vtol = vtol
+        self.extended_range = extended_range
         self.wide = False
+        self.scale = 0  # 0=0x5a5 (0.04m), 1=0x5a6 (1.0m), 2=0x5a7 (4.0m extended)
         self.gnss_word = (1024, 1024, 1024, 1024, 0)
         self.diagnostics = {}
         if gamepad:
@@ -88,15 +90,22 @@ class AssistedRadio:
             # Only a fresh fix changes the scale. Hysteresis keeps the
             # pressure marker and all four retained GNSS words consistent.
             distance, speed = max(abs(x),abs(y)), max(abs(vx),abs(vy))
-            if distance > 35 or speed > 5:
-                self.wide = True
+            if self.extended_range and (distance > 900 or speed > 24):
+                self.scale = 2
+            elif self.scale == 2 and (distance >= 800 or speed >= 20):
+                self.scale = 2
+            elif distance > 35 or speed > 5:
+                self.scale = 1
             elif distance < 30 and speed < 4:
-                self.wide = False
-        step_m, step_m_s = (1., .025) if self.wide else (.04, .01)
+                self.scale = 0
+            else:
+                self.scale = 1 if self.scale >= 1 else 0
+            self.wide = self.scale >= 1
+        step_m, step_m_s = ((.04, .01), (1., .025), (4., .05))[self.scale]
         scaled = (x/step_m, y/step_m, vx/step_m_s, vy/step_m_s)
         # Endpoints are reserved. Never turn an out-of-range fix into a stationary edge.
         if (not all(math.isfinite(v) and 0 < round(v)+1024 < 2047 for v in scaled)
-                or (self.wide and any(abs(round(v)) > 1000 for v in scaled[:2]))):
+                or (self.scale >= 1 and any(abs(round(v)) > 1000 for v in scaled[:2]))):
             self.gnss_word = (1024, 1024, 1024, 1024, 0)
             return
         self.gnss_counter = self.gnss_counter % 2047 + 1
@@ -118,6 +127,8 @@ class AssistedRadio:
         self.diagnostics = dict(pressure_sim_ns=self.pressure.pressure_stamp, pressure_raw=self.pressure.pressure_word,
                                 gnss_sim_ns=self.gnss_stamp, gnss_word=self.gnss_word)
         tag,*pressure = self.pressure.pressure_channels()
-        if self.wide and tag == 0x5a5:
+        if self.scale == 2 and tag == 0x5a5:
+            tag = 0x5a7
+        elif self.scale == 1 and tag == 0x5a5:
             tag = 0x5a6
         return AltitudeFrame((*channels[:7],tag,*pressure,*self.gnss_word))

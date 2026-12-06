@@ -50,7 +50,12 @@ static void position_receiver(uint32_t stamp) {
         unsigned coord=stick[11+i],speed=stick[13+i];
 #ifdef GAZEBO_VTOL
         unsigned wide=stick[7]==0x5a6;
-        if (wide) {
+        unsigned ext=stick[7]==0x5a7;
+        if (ext) {
+            if (coord<24 || coord>2024 || !speed || speed==2047) return;
+            p[i]=((int)coord-1024)*262144; /* 4 m Q16 (+-4000 m) */
+            v[i]=((int)speed-1024)*3277;   /* 0.05 m/s Q16 (+-51 m/s) */
+        } else if (wide) {
             if (coord<24 || coord>2024 || !speed || speed==2047) return;
             p[i]=((int)coord-1024)*65536;
             v[i]=((int)speed-1024)*1638;
@@ -67,11 +72,15 @@ static void position_receiver(uint32_t stamp) {
             num innovation=p[i]-nav.pos[i]-MUL(nav.vel[i],dt);
             num limit=N(.70);
 #ifdef GAZEBO_VTOL
-            if (wide) limit=N(1.75);
+            if (ext) limit=N(5.5);
+            else if (wide) limit=N(1.75);
 #endif
             if (innovation>limit || innovation< -limit) return;
 #ifdef GAZEBO_VTOL
-            if (wide) {
+            if (ext) {
+                num predicted=nav.pos[i]+MUL((nav.vel[i]+v[i])/2,dt);
+                p[i]=CLAMP(predicted,p[i]-N(2.),p[i]+N(2.));
+            } else if (wide) {
                 /* A metre-rounded absolute coordinate specifies an interval.
                  * Integrate the two genuine velocity fixes between reports and
                  * constrain the result to that interval rather than jumping a metre. */
@@ -130,7 +139,7 @@ static void position_control(uint32_t stamp) {
             /* Back off outward commands before exhausting the signed GNSS field.
              * The outer 2.9 m are reserve for braking and disturbed flight. */
 #ifdef GAZEBO_VTOL
-            const num fence=N(970);
+            const num fence=N(3450);
             const num speed_limit=N(1.5);
 #else
             const num fence=N(38);

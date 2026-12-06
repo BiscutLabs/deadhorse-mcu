@@ -126,8 +126,8 @@ static void vtol_receiver(uint32_t stamp) {
         input.gyro[2] > 800 || input.gyro[2] < -800) return;
     wing.course_x = from_q16(hx);
     wing.course_y = from_q16(hy);
-    if (__builtin_fabsf(from_q16(nav.pos[0]) + wing.course_x * 120.f) > 970.f ||
-        __builtin_fabsf(from_q16(nav.pos[1]) + wing.course_y * 120.f) > 970.f) return;
+    if (__builtin_fabsf(from_q16(nav.pos[0]) + wing.course_x * 120.f) > 3450.f ||
+        __builtin_fabsf(from_q16(nav.pos[1]) + wing.course_y * 120.f) > 3450.f) return;
     wing.request = wing.active = 1; wing.valid = 0;
     wing.acro = stick[5] == XBOX_ACRO_CHANNEL;
     vtol_active_flag = 1;
@@ -167,9 +167,9 @@ static void vtol_speed(uint32_t stamp) {
         u_body = u = wing.last_speed;
     }
     int gnss_lost = !fresh && (!wing.supported || wing.last_speed < 15.f);
-    if (gnss_lost || alt.z > N(260) ||
-        __builtin_fabsf(from_q16(nav.pos[0]) + 100.f * bx_x) > 995.f ||
-        __builtin_fabsf(from_q16(nav.pos[1]) + 100.f * bx_y) > 995.f) wing.request = 0;
+    if (gnss_lost || alt.z > N(420) ||
+        __builtin_fabsf(from_q16(nav.pos[0]) + 100.f * bx_x) > 3500.f ||
+        __builtin_fabsf(from_q16(nav.pos[1]) + 100.f * bx_y) > 3500.f) wing.request = 0;
 
     guidance.recovering = 0;
     if (!wing.request && (wing.supported || wing.pilot_active)) {
@@ -179,7 +179,7 @@ static void vtol_speed(uint32_t stamp) {
             float hnorm = __builtin_sqrtf(bx_x * bx_x + bx_y * bx_y);
             if (hnorm > .2f) { wing.course_x = bx_x / hnorm; wing.course_y = bx_y / hnorm; }
             u = vx * wing.course_x + vy * wing.course_y;
-            alt.target = CLAMP(alt.z, N(1.5), N(250)); alt.rate = 0;
+            alt.target = CLAMP(alt.z, N(1.5), N(410)); alt.rate = 0;
             wing.speed_ref = bound(u, 0.f, 18.f);
             wing.supported = wing.support_since = wing.pilot_active = wing.tail_reversed = wing.flare = 0;
             wing.pitch_i = wing.roll_i = 0.f;
@@ -322,7 +322,7 @@ static void vtol_attitude(uint32_t stamp) {
     float y_err = wing.course_y * cy - wing.course_x * sy;
 
     if (thr_cmd != 0.f)
-        alt.target = CLAMP(alt.target + (num)(65536.f * 3.0f * thr_cmd * dt), N(1.5), N(250));
+        alt.target = CLAMP(alt.target + (num)(65536.f * 3.0f * thr_cmd * dt), N(1.5), N(410));
     float vz = from_q16(alt.v);
     float h_err = from_q16(alt.target - alt.z);
     float az = bound(2.8f * h_err + 3.3f * (3.0f * thr_cmd - vz), -3.5f, 3.5f);
@@ -342,7 +342,7 @@ static void vtol_attitude(uint32_t stamp) {
         float base_vz = wing.flare ? 2.6f : 1.3f;
         float vz_sp = bound(base_vz + 2.0f * thr_cmd, 0.8f, 4.0f);
         az = bound(3.6f * (vz_sp - vz), -2.f, 6.5f);
-        alt.target = CLAMP(alt.z, N(1.5), N(250));
+        alt.target = CLAMP(alt.z, N(1.5), N(410));
     }
     float wing_share = wing.tail_reversed ? 1.f : (!guidance.request ? bound((speed - 7.5f) / 6.0f, 0.f, 1.f) : 0.f);
     float elev_w = (wing.tail_reversed || !guidance.request) ? bound((speed - 4.5f) / 2.5f, 0.f, 1.f) : 0.f;

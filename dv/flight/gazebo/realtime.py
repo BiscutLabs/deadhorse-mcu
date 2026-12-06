@@ -343,6 +343,7 @@ def capture(args, pilot_source=scripted_pilot):
     if args.source == "xbox-vtol":
         report["y_button_events"] = True
         report["vtol_acro"] = True
+        report["extended_gnss_range"] = True
     if vtol_hover:
         report["vtol_hover_regression"] = True
     sources = [p for sub in (ROOT / "dv/flight/gazebo", ROOT / "sw/flight")
@@ -518,7 +519,8 @@ def main():
                            acro=args.pilot == "xbox-vtol") as source:
             if args.pilot in ("xbox-assisted","xbox-vtol"):
                 from assisted_pilot import AssistedRadio
-                return capture(args, AssistedRadio(source,vtol=args.pilot=="xbox-vtol"))
+                return capture(args, AssistedRadio(source, vtol=args.pilot=="xbox-vtol",
+                                                   extended_range=args.pilot=="xbox-vtol"))
             if args.pilot == "xbox-altitude":
                 from altitude_pilot import AltitudeRadio
                 return capture(args, AltitudeRadio(source))

@@ -100,7 +100,7 @@ class Runtime:
         root.find("window/height").text = str(height)
         clip = ET.SubElement(root.find("plugin[@filename='MinimalScene']"),"camera_clip")
         ET.SubElement(clip,"near").text = "0.05"
-        ET.SubElement(clip,"far").text = "10000"
+        ET.SubElement(clip,"far").text = "18000"
         root.find("plugin[@filename='CameraTracking']/follow_offset").text = " ".join(map(str,self.follow_offset))
         (self.folder/"pilot-gui.config").write_text("\n".join(ET.tostring(el,encoding="unicode") for el in root))
         self.rural_gui_config = self.output+"/pilot-gui.config"

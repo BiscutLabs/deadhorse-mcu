@@ -1,4 +1,4 @@
-"""Build rich PBR visual scenery for the interactive airfield, forests, village, and mountains."""
+"""Build a 6.4 x 6.4 km PBR rural valley with airfield, rolling 3D hills, dense forests, towns, and infrastructure."""
 import math
 from pathlib import Path
 import random
@@ -10,15 +10,18 @@ VISUAL_LAYERS = (
     # (mesh_name, albedo_tex, normal_tex, roughness_tex, roughness, metalness, cast_shadows, emissive)
     ("ground", "airfield.jpg", "airfield_n.jpg", "airfield_r.jpg", 0.90, 0.0, False, False),
     ("pastures", "farmland.jpg", "farmland_n.jpg", "farmland_r.jpg", 0.90, 0.0, False, False),
+    ("terrain", "farmland.jpg", "farmland_n.jpg", "farmland_r.jpg", 0.92, 0.0, False, False),
     ("pad", "helipad.jpg", "helipad_n.jpg", None, 0.85, 0.0, False, False),
     ("hills", "mountains.jpg", "mountains_n.jpg", None, 0.96, 0.0, False, False),
-    ("buildings", "arch_atlas.jpg", "arch_atlas_n.jpg", "arch_atlas_r.jpg", 0.78, 0.12, True, False),
-    ("glass", "glass.jpg", None, None, 0.08, 0.25, False, False),
+    ("buildings", "arch_atlas.jpg", "arch_atlas_n.jpg", "arch_atlas_r.jpg", 0.78, 0.14, True, False),
+    ("glass", "glass.jpg", None, None, 0.08, 0.28, False, False),
     ("trunks", "bark.jpg", "bark_n.jpg", None, 0.94, 0.0, True, False),
     ("conifers", "pine.jpg", "pine_n.jpg", None, 0.88, 0.0, True, False),
     ("deciduous", "leaves.jpg", "leaves_n.jpg", None, 0.85, 0.0, True, False),
     ("sky", "clouds.jpg", None, None, 1.0, 0.0, False, True),
 )
+
+WORLD_HALF = 3800.0  # 7.6 x 7.6 km valley floor (well beyond +-3.5 km flyable area)
 
 
 def add_visuals(world, folder):
@@ -49,6 +52,63 @@ def add_visuals(world, folder):
         ET.SubElement(metal, "roughness").text = f"{roughness:.2f}"
 
 
+def _creek_x(y_m):
+    """Winding valley river centerline X (metres) as a function of Y (metres)."""
+    return -380.0 + 210.0 * math.sin(y_m / 360.0 + 0.4) + 0.24 * y_m
+
+
+def _smoothstep(edge0, edge1, x):
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def terrain_z(x, y):
+    """Continuous 3D rolling-hills elevation (m) across the 6.4 x 6.4 km flyable valley.
+
+    Returns 0.0 inside the flat airfield basin and along the winding river channel, rising
+    smoothly into 25..155 m hills, ridges, saddles, and buttes everywhere else.
+    """
+    # Flat airfield basin centered on the runway/apron/village floor (x in [-270,450], y in [-230,230]).
+    dx_b = max(0.0, abs(x - 90.0) - 340.0)
+    dy_b = max(0.0, abs(y) - 220.0)
+    basin_mask = _smoothstep(0.0, 320.0, math.hypot(dx_b, dy_b))
+    if basin_mask <= 1e-4:
+        return 0.0
+    # Carve a natural river valley along the winding creek so the river flows in low ground.
+    creek_mask = _smoothstep(45.0, 240.0, abs(x - _creek_x(y)))
+    # Multi-frequency smooth rolling hills + ridge lines + occasional steep knolls/buttes.
+    h1 = 0.5 + 0.5 * math.sin(x * 0.0021 + 0.4) * math.cos(y * 0.0024 - 0.3)
+    h2 = 0.5 + 0.5 * math.sin((x * 0.0041 + y * 0.0033) + 1.1)
+    h3 = 0.5 + 0.5 * math.cos((x * 0.0055 - y * 0.0062) - 0.7)
+    h4 = 0.5 + 0.5 * math.sin(x * 0.0095 + 0.8) * math.sin(y * 0.0088 - 1.2)
+    base = 44.0 * h1 + 32.0 * h2 + 18.0 * h3 + 9.0 * h4
+    # Prominent named ridge peaks (North Wind Ridge, East Twin Buttes, South Highland, West Mesa).
+    peaks = (
+        (380.0, 960.0, 420.0, 260.0, 62.0),     # North Wind-Farm Ridge
+        (-620.0, 1280.0, 520.0, 340.0, 78.0),   # North-West Highland
+        (1320.0, 220.0, 420.0, 340.0, 72.0),    # East North Butte (off Runway 09)
+        (1450.0, -520.0, 460.0, 360.0, 82.0),   # East South Butte (canyon between!)
+        (320.0, -1120.0, 560.0, 320.0, 74.0),   # South Ridge
+        (-1380.0, -680.0, 520.0, 420.0, 88.0),  # South-West Foothill
+        (-1480.0, 560.0, 540.0, 380.0, 84.0),   # West Mesa
+        (2150.0, 1250.0, 620.0, 480.0, 96.0),   # Far North-East Ridge
+        (2100.0, -1480.0, 640.0, 480.0, 94.0),  # Far South-East Ridge
+        (-2150.0, -1550.0, 660.0, 520.0, 98.0), # Far South-West Massif
+        (-2050.0, 1650.0, 640.0, 480.0, 96.0),  # Far North-West Massif
+    )
+    ridge_add = 0.0
+    for px, py, rx, ry, ph in peaks:
+        d2 = ((x - px) / rx) ** 2 + ((y - py) / ry) ** 2
+        if d2 < 4.5:
+            ridge_add += ph * math.exp(-d2 * 1.15)
+    # Gently climb toward the outer valley walls beyond 2.4 km.
+    r_outer = math.hypot(x - 75.0, y)
+    rim_boost = 68.0 * _smoothstep(2200.0, 3300.0, r_outer)
+    # Taper cleanly back to 0 at edge of terrain mesh (3350..3600 m) to blend into pastures/mountains.
+    edge_fade = 1.0 - _smoothstep(3250.0, 3550.0, max(abs(x), abs(y)))
+    return max(0.0, (base + ridge_add + rim_boost) * basin_mask * creek_mask * edge_fade)
+
+
 def _height_to_normal(height, strength=2.2):
     import numpy as np
     gx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * (0.5 * strength)
@@ -71,9 +131,26 @@ def _fbm(rng, size, octaves):
     return out / max(total, 1e-6)
 
 
-def _creek_x(y_m):
-    """Winding valley creek centerline X (metres) as a function of Y (metres)."""
-    return -360.0 + 165.0 * math.sin(y_m / 240.0 + 0.4) + 0.28 * y_m
+def _woodlot_zones():
+    """Forest woodlot centers (cx, cy, rx, ry) distributed across the full +-2800 m hilly valley."""
+    return (
+        # Near airfield & mid-valley woodlots
+        (-160, 145, 110, 62), (95, 155, 115, 58), (345, 140, 105, 65),
+        (-185, -140, 115, 68), (85, -145, 125, 62), (355, -155, 120, 72),
+        (-480, 95, 155, 95), (-490, -165, 150, 95), (585, 65, 165, 105),
+        (560, -245, 160, 100), (45, 430, 190, 115), (-290, 415, 175, 105),
+        (460, 445, 185, 115), (40, -465, 200, 115), (445, -495, 185, 115),
+        (-590, 420, 190, 120), (-640, -460, 195, 125), (780, -35, 180, 130),
+        # Outer hills & ridge forests (1000..2600 m!)
+        (380, 960, 340, 210), (-620, 1280, 380, 240), (1320, 220, 320, 240),
+        (1450, -520, 340, 250), (320, -1120, 380, 220), (-1380, -680, 360, 260),
+        (-1480, 560, 360, 240), (1180, 1150, 340, 240), (-1180, 1480, 340, 240),
+        (1250, -1350, 350, 240), (-1250, -1450, 360, 250), (2150, 1250, 420, 280),
+        (2100, -1480, 420, 280), (-2150, -1550, 420, 300), (-2050, 1650, 420, 280),
+        (2250, 120, 360, 260), (-2300, -40, 360, 260), (60, 1850, 400, 260),
+        (-80, -1950, 400, 260), (1950, 2100, 360, 260), (-1900, 2250, 360, 260),
+        (2050, -2250, 360, 260), (-2050, -2300, 360, 260),
+    )
 
 
 def textures(folder):
@@ -118,7 +195,6 @@ def textures(folder):
             for i in range(2, 60, 3):
                 line([(x + 1, y + i), (x + 82, y + i)], stripe, 0.40)
 
-    # Dark mossy forest-floor strips under the airfield perimeter woods.
     for x0, y0, x1, y1 in (
         (-295, 76, 465, 250), (-295, -250, 465, -62), (-295, -62, -62, 76), (275, -62, 465, 76)
     ):
@@ -129,7 +205,7 @@ def textures(folder):
     for x in range(-34, 248, 7):
         rect(x, -27, x + 3.5, 33, (98, 131, 68))
 
-    # County road + airport access road with dark asphalt shoulders & dashed centerline.
+    # County road + airport access road.
     road = [(-300, 62), (-80, 56), (30, 58), (85, 68), (170, 72), (290, 52), (468, 44)]
     line(road, (108, 104, 84), 8.2, 225)
     line(road, (74, 76, 75), 6.2, 185)
@@ -143,28 +219,24 @@ def textures(folder):
             line([(x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0),
                   (x0 + (x1 - x0) * t1, y0 + (y1 - y0) * t1)], (214, 198, 128), 0.16)
 
-    # Concrete apron, hangar pads, and taxiways.
+    # Concrete aprons, hangar pads, and taxiways.
     line([(52, 58), (52, 30), (30, 16), (30, 6)], (92, 95, 92), 6.0, 195)
     line([(145, 6), (145, -24), (156, -34)], (92, 95, 92), 5.0, 195)
     rect(8, 12, 96, 48, (148, 146, 136), 205)
     rect(134, -56, 192, -24, (144, 142, 134), 205)
-    # Concrete slab joints on apron.
     for x in range(10, 96, 6):
         line([(x, 12), (x, 48)], (126, 124, 116), 0.10)
     for y in range(14, 48, 6):
         line([(8, y), (96, y)], (126, 124, 116), 0.10)
-    # Yellow taxiway lead-in lines.
     line([(30, 4), (30, 16), (48, 22), (82, 22)], (224, 194, 86), 0.22)
     line([(145, -4), (145, -36), (160, -36)], (224, 194, 86), 0.22)
 
-    # Paved asphalt runway (239 m x 12 m) with weathered shoulder, numbers, and skid marks.
+    # Paved asphalt runway with weathered shoulders, tire rubber marks, and threshold markings.
     rect(-16, -7.2, 227, 7.2, (95, 98, 86), 220)
     rect(-14, -6.0, 225, 6.0, (56, 60, 62), 178)
-    # Touchdown tire rubber streaks.
     for x0 in (12, 192):
         for dy in (-1.6, -0.9, 0.9, 1.6):
             line([(x0, dy), (x0 + 18, dy)], (42, 44, 46), 0.45, 165)
-    # Edge lines and threshold piano keys.
     for side in (-1, 1):
         line([(-13, side * 5.65), (224, side * 5.65)], (220, 216, 194), 0.18)
         for y in (1.25, 2.15, 3.05, 3.95, 4.85):
@@ -172,16 +244,13 @@ def textures(folder):
                 rect(start, side * y - 0.17, start + 6, side * y + 0.17, (232, 228, 210))
     for x in range(10, 204, 10):
         rect(x, -0.14, x + 4.5, 0.14, (226, 223, 206))
-    # Aiming point bars.
     for start in (24, 178):
         for side in (-1, 1):
             rect(start, side * 2.5 - 0.65, start + 9, side * 2.5 + 0.65, (230, 226, 208))
-    # East overrun circle mark.
     draw.ellipse([px(204.2, 2.8), px(209.8, -2.8)], outline=(232, 204, 108), width=3)
     line([(205.6, -1.4), (208.4, 1.4)], (238, 232, 208), 0.34)
     line([(205.6, 1.4), (208.4, -1.4)], (238, 232, 208), 0.34)
 
-    # Winding creek clip on west side of airfield.
     creek_pts = [(_creek_x(y), y) for y in range(-260, 265, 8)]
     line(creek_pts, (78, 96, 58), 16.0, 235)
     line(creek_pts, (148, 138, 110), 10.5, 220)
@@ -197,72 +266,92 @@ def textures(folder):
     Image.fromarray(_height_to_normal(h_air, strength=2.6)).save(folder / "airfield_n.jpg", quality=88)
     rough.save(folder / "airfield_r.jpg", quality=88)
 
-    # 2. Outer valley farmland (4096 x 4096 over [-2400, 2400]^2).
+    # 2. Expanded 7.6 x 7.6 km Valley + Rolling Hills Texture (4096 x 4096 over [-WORLD_HALF, WORLD_HALF]^2).
     fsize = (4096, 4096)
-    far = Image.new("RGB", fsize, (86, 108, 60))
+    far = Image.new("RGB", fsize, (84, 106, 58))
     frough = Image.new("L", fsize, 238)
     brush = ImageDraw.Draw(far)
     frbrush = ImageDraw.Draw(frough)
     parcels = random.Random(84)
 
     def fpx(x, y):
-        return round((x + 2400.0) * (fsize[0] / 4800.0)), round((2400.0 - y) * (fsize[1] / 4800.0))
+        return round((x + WORLD_HALF) * (fsize[0] / (2.0 * WORLD_HALF))), round((WORLD_HALF - y) * (fsize[1] / (2.0 * WORLD_HALF)))
 
-    for y in range(-64, fsize[1], 112):
-        offset = parcels.randrange(120)
-        for x in range(-160 + offset, fsize[0], 164):
+    for y in range(-64, fsize[1], 84):
+        offset = parcels.randrange(96)
+        for x in range(-120 + offset, fsize[0], 124):
             color = parcels.choice(pasture)
-            brush.rectangle((x + 2, y + 2, x + 158, y + 106), fill=color)
+            brush.rectangle((x + 2, y + 2, x + 120, y + 80), fill=color)
             stripe = tuple(max(0, c - 7) for c in color)
-            for k in range(8, 106, 8):
-                brush.line((x + 2, y + k, x + 158, y + k), fill=stripe, width=1)
+            for k in range(8, 80, 7):
+                brush.line((x + 2, y + k, x + 120, y + k), fill=stripe, width=1)
 
-    # Forest floor patches across valley woodlots.
-    rng_f = random.Random(901)
+    # Forest floor patches under all woodlots and forested ridges.
     for cx, cy, rx, ry in _woodlot_zones():
         p0, p1 = fpx(cx - rx, cy + ry), fpx(cx + rx, cy - ry)
-        brush.ellipse([p0, p1], fill=(64, 84, 46))
+        brush.ellipse([p0, p1], fill=(58, 78, 44))
 
-    # Paved village streets (North Village + South Hamlet) & valley highways.
-    for y_road in (180, 240, 300):
-        pts = [fpx(140, y_road), fpx(450, y_road)]
+    # Town street grids (North Village, South-West Hamlet, East Valley Town, North-West Mining Town).
+    road_segments = [
+        # North Village
+        [(140, 180), (450, 180)], [(140, 240), (450, 240)], [(140, 300), (450, 300)],
+        [(160, 65), (160, 330)], [(245, 65), (245, 330)], [(330, 65), (330, 330)], [(415, 65), (415, 330)],
+        # South-West Hamlet
+        [(-390, -140), (-110, -140)], [(-390, -210), (-110, -210)], [(-390, -280), (-110, -280)],
+        [(-360, -100), (-360, -310)], [(-260, -100), (-260, -310)], [(-160, -100), (-160, -310)],
+        # East Valley Town (~900..1250 m east, nestled south of North Butte)
+        [(820, -120), (1180, -120)], [(820, -200), (1180, -200)], [(820, -280), (1180, -280)],
+        [(860, -90), (860, -310)], [(980, -90), (980, -310)], [(1100, -90), (1100, -310)],
+        # North-East Foothill Village (~900..1250 m, y=580..800 m)
+        [(820, 600), (1180, 600)], [(820, 690), (1180, 690)], [(820, 780), (1180, 780)],
+        [(860, 560), (860, 810)], [(990, 560), (990, 810)], [(1120, 560), (1120, 810)],
+    ]
+    for seg in road_segments:
+        pts = [fpx(x, y) for x, y in seg]
         brush.line(pts, fill=(84, 86, 84), width=5)
         frbrush.line(pts, fill=190, width=5)
-    for x_road in (160, 245, 330, 415):
-        pts = [fpx(x_road, 65), fpx(x_road, 330)]
-        brush.line(pts, fill=(84, 86, 84), width=5)
-        frbrush.line(pts, fill=190, width=5)
-    for y_road in (-140, -210, -280):
-        pts = [fpx(-390, y_road), fpx(-110, y_road)]
-        brush.line(pts, fill=(88, 90, 86), width=5)
-        frbrush.line(pts, fill=190, width=5)
-    for x_road in (-360, -260, -160):
-        pts = [fpx(x_road, -100), fpx(x_road, -310)]
-        brush.line(pts, fill=(88, 90, 86), width=5)
-        frbrush.line(pts, fill=190, width=5)
 
-    for n in range(-3, 4):
+    # Regional valley highways crisscrossing the 7.6 km map.
+    for n in range(-4, 5):
         if n == 0:
             continue
-        pts = [fpx(xm, n * 620 + 95 * math.sin(xm / 420 + n)) for xm in range(-2400, 2420, 40)]
+        pts = [fpx(xm, n * 760 + 135 * math.sin(xm / 520 + n)) for xm in range(-3800, 3840, 60)]
         brush.line(pts, fill=(116, 112, 92), width=6)
-        brush.line(pts, fill=(84, 86, 84), width=4)
-        frbrush.line(pts, fill=192, width=4)
+        brush.line(pts, fill=(78, 80, 80), width=4)
+        frbrush.line(pts, fill=188, width=4)
+    for xm_base in (-1550, 1020, 2150):
+        pts = [fpx(xm_base + 110 * math.cos(ym / 640), ym) for ym in range(-3800, 3840, 60)]
+        brush.line(pts, fill=(116, 112, 92), width=6)
+        brush.line(pts, fill=(78, 80, 80), width=4)
+        frbrush.line(pts, fill=188, width=4)
 
-    # Shimmering winding valley creek (roughness=38 -> specular water glints!).
-    creek_far = [fpx(_creek_x(ym), ym) for ym in range(-2400, 2420, 20)]
-    brush.line(creek_far, fill=(68, 92, 54), width=26)
-    brush.line(creek_far, fill=(142, 132, 106), width=16)
-    brush.line(creek_far, fill=(56, 94, 116), width=11)
-    frbrush.line(creek_far, fill=36, width=11)
+    # Shimmering winding valley river across the full 7.6 km valley.
+    creek_far = [fpx(_creek_x(ym), ym) for ym in range(-3800, 3840, 30)]
+    brush.line(creek_far, fill=(66, 90, 52), width=24)
+    brush.line(creek_far, fill=(142, 132, 106), width=14)
+    brush.line(creek_far, fill=(52, 92, 118), width=10)
+    frbrush.line(creek_far, fill=34, width=10)
 
+    # Elevation-tinted rocky outcrops on the steepest hilltops (computed on a coarse 256x256 map).
+    h_grid = np.zeros((256, 256), dtype="float32")
+    for gy in range(256):
+        ym = WORLD_HALF - (gy + 0.5) * (2.0 * WORLD_HALF / 256.0)
+        for gx in range(256):
+            xm = -WORLD_HALF + (gx + 0.5) * (2.0 * WORLD_HALF / 256.0)
+            h_grid[gy, gx] = terrain_z(xm, ym)
+    h_full = np.asarray(Image.fromarray(h_grid).resize(fsize, Image.Resampling.BILINEAR), dtype="float32")
     n_far = _fbm(rng, fsize, [((64, 64), 0.55), ((256, 256), 0.30), ((640, 640), 0.15)])
     far_arr = np.asarray(far, dtype="float32") + (n_far - 0.5)[:, :, None] * 22.0
+    # Blend lush hillside pine-moss (30..85 m) and alpine grey rock outcrops (> 95 m) onto the hill crests!
+    hill_tint = np.clip((h_full - 25.0) / 60.0, 0.0, 1.0)[:, :, None]
+    rock_tint = np.clip((h_full - 92.0) / 55.0, 0.0, 0.80)[:, :, None]
+    far_arr = far_arr * (1.0 - 0.42 * hill_tint) + np.array([62, 86, 48], dtype="float32") * (0.42 * hill_tint)
+    far_arr = far_arr * (1.0 - rock_tint) + np.array([118, 122, 124], dtype="float32") * rock_tint
     Image.fromarray(np.clip(far_arr, 0, 255).astype("uint8")).save(folder / "farmland.jpg", quality=90)
-    Image.fromarray(_height_to_normal(n_far, strength=2.2)).save(folder / "farmland_n.jpg", quality=86)
+    Image.fromarray(_height_to_normal(n_far + h_full * 0.0025, strength=2.4)).save(folder / "farmland_n.jpg", quality=86)
     frough.save(folder / "farmland_r.jpg", quality=86)
 
-    # 3. High-detail concrete helipad (1024 x 1024).
+    # 3. Concrete helipad (1024 x 1024).
     psize = (1024, 1024)
     pad = Image.new("RGB", psize, (104, 108, 104))
     d = ImageDraw.Draw(pad)
@@ -279,26 +368,22 @@ def textures(folder):
     Image.fromarray(np.clip(p_arr, 0, 255).astype("uint8")).save(folder / "helipad.jpg", quality=93)
     Image.fromarray(_height_to_normal(n_pad, strength=2.4)).save(folder / "helipad_n.jpg", quality=88)
 
-    # 4. Mountain range texture (2048 x 512: bottom=forested foothills -> rock -> snow peaks).
+    # 4. Outer Alpine Mountain Range Texture (2048 x 512: bottom=forested foothills -> rock -> snow peaks).
     msize = (2048, 512)
-    u_v = np.linspace(0.0, 1.0, msize[1], dtype="float32")[:, None]  # 0=top(peak), 1=bottom(base)
+    u_v = np.linspace(0.0, 1.0, msize[1], dtype="float32")[:, None]
     elev = 1.0 - u_v
     n_m = _fbm(rng, msize, [((24, 8), 0.45), ((96, 24), 0.32), ((320, 80), 0.23)])
     n_ridge = _fbm(rng, msize, [((64, 16), 0.6), ((256, 64), 0.4)])
     e_var = np.clip(elev + (n_m - 0.5) * 0.24, 0.0, 1.0)
-    # Blend forest green -> alpine tundra -> slate rock -> sunlit snow caps.
-    forest = np.array([62, 88, 54], dtype="float32")
+    forest = np.array([58, 84, 50], dtype="float32")
     rock = np.array([108, 114, 118], dtype="float32")
-    snow = np.array([232, 236, 242], dtype="float32")
+    snow = np.array([234, 238, 244], dtype="float32")
     t_rock = np.clip((e_var - 0.32) / 0.24, 0.0, 1.0)[:, :, None]
-    t_snow = np.clip((e_var - 0.68) / 0.16, 0.0, 1.0)[:, :, None]
+    t_snow = np.clip((e_var - 0.66) / 0.16, 0.0, 1.0)[:, :, None]
     col = forest * (1 - t_rock) + rock * t_rock
-    col = col * (1 - t_snow) + snow * t_snow
-    # Subtle sunlight & rock stratification.
-    col += (n_ridge[:, :, None] - 0.5) * 34.0
-    # Atmospheric aerial perspective haze (stronger toward horizon/high peaks).
+    col = col * (1 - t_snow) + snow * t_snow + (n_ridge[:, :, None] - 0.5) * 34.0
     haze = np.array([162, 184, 206], dtype="float32")
-    haze_amt = (0.22 + 0.16 * elev)[:, :, None]
+    haze_amt = (0.20 + 0.16 * elev)[:, :, None]
     col = col * (1.0 - haze_amt) + haze * haze_amt
     Image.fromarray(np.clip(col, 0, 255).astype("uint8")).save(folder / "mountains.jpg", quality=92)
     Image.fromarray(_height_to_normal(n_m * 0.6 + n_ridge * 0.4, strength=3.8)).save(folder / "mountains_n.jpg", quality=88)
@@ -306,14 +391,13 @@ def textures(folder):
     # 5. PBR Foliage & Bark textures (512 x 512 each).
     _make_foliage_textures(folder, rng)
 
-    # 6. 4x4 PBR Architectural Atlas (2048 x 2048: albedo + normal + roughness) + Glass.
+    # 6. 4x4 PBR Architectural Atlas (2048 x 2048) + Reflective Glass.
     _make_arch_atlas(folder, rng)
 
-    # 7. High-res Sky Dome (3072 x 768) with multi-octave sunlit cumulus clouds + sun glow.
+    # 7. High-res Sky Dome (3072 x 768).
     ssize = (3072, 768)
     el_row = np.linspace(1.0, 0.0, ssize[1], dtype="float32")[:, None]
     az_col = np.linspace(0.0, math.tau, ssize[0], dtype="float32")[None, :]
-    # Sky zenith-to-horizon scattering gradient.
     zenith = np.array([58, 116, 188], dtype="float32")
     mid = np.array([124, 170, 218], dtype="float32")
     horiz = np.array([216, 224, 230], dtype="float32")
@@ -321,7 +405,6 @@ def textures(folder):
     h_mix = np.clip((1.0 - el_row) ** 3.2, 0.0, 1.0)[:, :, None]
     sky = sky * (1.0 - h_mix) + horiz * h_mix
 
-    # Sun direction aligns with SDF sun (-0.5, 0.35, -1) -> light comes from (+0.5, -0.35, +1).
     sun_az = math.atan2(-0.35, 0.5) % math.tau
     sun_el = math.atan2(1.0, math.hypot(0.5, 0.35)) / (math.pi * 0.5)
     d_az = np.minimum(np.abs(az_col - sun_az), math.tau - np.abs(az_col - sun_az))
@@ -330,18 +413,14 @@ def textures(folder):
     sun_disc = np.exp(-((sun_dist / 0.045) ** 2))[:, :, None] * np.array([120, 112, 92], dtype="float32")
     sky = np.clip(sky + sun_glow + sun_disc, 0, 255)
 
-    # Seamless multi-octave volumetric-style cumulus clouds.
     c1 = _fbm(rng, ssize, [((16, 6), 0.52), ((48, 16), 0.28), ((144, 48), 0.14), ((360, 120), 0.06)])
     for i in range(64):
         b = i / 64.0
         c1[:, i] = b * c1[:, i] + (1.0 - b) * c1[:, -1 - i]
-    # Shift slightly up to fake sunlit top vs shaded bottom of cumulus puffs.
     c_top = np.roll(c1, -8, axis=0)
     shade = np.clip((c1 - c_top) * 5.0 + 0.62, 0.25, 1.0)[:, :, None]
     opacity = np.clip((c1 - 0.48) * 4.5, 0.0, 0.94) * np.minimum(1.0, el_row * 8.5) * np.minimum(1.0, (1.05 - el_row) * 3.0)
-    cloud_lit = np.array([250, 248, 242], dtype="float32")
-    cloud_shd = np.array([172, 184, 202], dtype="float32")
-    cloud_col = cloud_shd * (1.0 - shade) + cloud_lit * shade
+    cloud_col = np.array([172, 184, 202], dtype="float32") * (1.0 - shade) + np.array([250, 248, 242], dtype="float32") * shade
     sky = sky * (1.0 - opacity[:, :, None]) + cloud_col * opacity[:, :, None]
     Image.fromarray(np.clip(sky, 0, 255).astype("uint8")).save(folder / "clouds.jpg", quality=92)
 
@@ -351,7 +430,6 @@ def _make_foliage_textures(folder, rng):
     from PIL import Image
 
     sz = (512, 512)
-    # Furrowed tree bark (vertical striations + rough normal).
     b_vert = _fbm(rng, sz, [((64, 8), 0.55), ((128, 16), 0.30), ((256, 32), 0.15)])
     b_fine = _fbm(rng, sz, [((128, 64), 0.5), ((256, 128), 0.5)])
     bark_h = b_vert * 0.72 + b_fine * 0.28
@@ -359,7 +437,6 @@ def _make_foliage_textures(folder, rng):
     Image.fromarray(np.clip(bark_col, 24, 155).astype("uint8")).save(folder / "bark.jpg", quality=90)
     Image.fromarray(_height_to_normal(bark_h, strength=4.5)).save(folder / "bark_n.jpg", quality=88)
 
-    # Evergreen pine-needle foliage (mottled dark inner shadow + sunlit spruce tips).
     p_clump = _fbm(rng, sz, [((24, 24), 0.35), ((64, 64), 0.35), ((160, 160), 0.30)])
     p_needles = _fbm(rng, sz, [((128, 64), 0.5), ((256, 128), 0.5)])
     pine_h = p_clump * 0.6 + p_needles * 0.4
@@ -368,13 +445,10 @@ def _make_foliage_textures(folder, rng):
     lit_pine = np.array([82, 118, 58], dtype="float32")
     t1 = np.clip((pine_h - 0.25) / 0.35, 0.0, 1.0)[:, :, None]
     t2 = np.clip((pine_h - 0.58) / 0.28, 0.0, 1.0)[:, :, None]
-    pine_col = dark_pine * (1 - t1) + mid_pine * t1
-    pine_col = pine_col * (1 - t2) + lit_pine * t2
+    pine_col = (dark_pine * (1 - t1) + mid_pine * t1) * (1 - t2) + lit_pine * t2
     Image.fromarray(np.clip(pine_col, 16, 185).astype("uint8")).save(folder / "pine.jpg", quality=91)
     Image.fromarray(_height_to_normal(pine_h, strength=4.2)).save(folder / "pine_n.jpg", quality=88)
 
-    # 2x2 Deciduous foliage atlas (512 x 512 -> 4 varied species/seasonal hues in 1 draw call!).
-    # (0,0) deep oak green, (1,0) bright birch/maple green, (0,1) olive meadow green, (1,1) warm golden autumn.
     l_base = _fbm(rng, sz, [((28, 28), 0.38), ((72, 72), 0.34), ((180, 180), 0.28)])
     leaves_img = np.zeros((512, 512, 3), dtype="float32")
     palettes = (
@@ -400,7 +474,6 @@ def _make_arch_atlas(folder, rng):
     atlas = Image.new("RGB", (4 * T, 4 * T), (160, 160, 160))
     rough = Image.new("L", (4 * T, 4 * T), 210)
     height = np.full((4 * T, 4 * T), 0.5, dtype="float32")
-    draw = ImageDraw.Draw(atlas)
     rdraw = ImageDraw.Draw(rough)
 
     def tile_box(col, row):
@@ -413,7 +486,7 @@ def _make_arch_atlas(folder, rng):
     n_tile = _fbm(rng, (T, T), [((16, 16), 0.45), ((64, 64), 0.35), ((192, 192), 0.20)])
     yy, xx = np.mgrid[0:T, 0:T].astype("float32")
 
-    # (0,0) Corrugated metal hangar wall (vertical ribs).
+    # (0,0) Corrugated metal hangar wall.
     x0, y0 = tile_box(0, 0)
     rib = 0.5 + 0.5 * np.sin(xx * (math.tau / 16.0))
     col_arr = np.array([176, 180, 174], dtype="float32") + (rib[:, :, None] - 0.5) * 24 + (n_tile[:, :, None] - 0.5) * 14
@@ -421,7 +494,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=150)
     put_h(0, 0, 0.35 + 0.5 * rib + 0.15 * n_tile)
 
-    # (1,0) Hangar horizontal ribbed door (dark steel).
+    # (1,0) Hangar horizontal ribbed steel door.
     x0, y0 = tile_box(1, 0)
     hrib = 0.5 + 0.5 * np.sin(yy * (math.tau / 28.0))
     col_arr = np.array([76, 86, 92], dtype="float32") + (hrib[:, :, None] - 0.5) * 26 + (n_tile[:, :, None] - 0.5) * 10
@@ -437,7 +510,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=155)
     put_h(2, 0, 0.4 + 0.45 * seam + 0.15 * n_tile)
 
-    # (3,0) Red barn vertical board-and-batten wood.
+    # (3,0) Red barn wood siding.
     x0, y0 = tile_box(3, 0)
     plank = ((xx % 24) < 3).astype("float32")
     col_arr = np.array([148, 56, 44], dtype="float32") - plank[:, :, None] * 28 + (n_tile[:, :, None] - 0.5) * 20
@@ -445,7 +518,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=222)
     put_h(3, 0, 0.65 - 0.45 * plank + 0.15 * n_tile)
 
-    # (0,1) Cream/ivory horizontal clapboard house siding.
+    # (0,1) Cream clapboard house siding.
     x0, y0 = tile_box(0, 1)
     lap = (yy % 24) / 24.0
     col_arr = np.array([218, 212, 194], dtype="float32") + (lap[:, :, None] - 0.5) * 22 + (n_tile[:, :, None] - 0.5) * 12
@@ -467,7 +540,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=228)
     put_h(1, 1, np.where(mortar, 0.25, 0.72) + (n_tile - 0.5) * 0.15)
 
-    # (2,1) Warm terracotta/brown roof shingles.
+    # (2,1) Terracotta/brown roof shingles.
     x0, y0 = tile_box(2, 1)
     srow = (yy // 20).astype("int32")
     sgap = ((yy % 20) < 3) | (((xx + (srow % 2) * 18) % 36) < 2)
@@ -480,7 +553,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=225)
     put_h(2, 1, np.where(sgap, 0.25, 0.65 + 0.15 * ((yy % 20) / 20.0)))
 
-    # (3,1) Architectural concrete (tower / foundations).
+    # (3,1) Architectural concrete.
     x0, y0 = tile_box(3, 1)
     seam_c = ((yy % 64) < 3) | ((xx % 64) < 3)
     col_arr = np.array([170, 172, 168], dtype="float32") - seam_c[:, :, None] * 18 + (n_tile[:, :, None] - 0.5) * 18
@@ -488,7 +561,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=215)
     put_h(3, 1, np.where(seam_c, 0.30, 0.55) + (n_tile - 0.5) * 0.25)
 
-    # (0,2) Timber cottage horizontal log/wood siding.
+    # (0,2) Timber log/wood siding.
     x0, y0 = tile_box(0, 2)
     log_h = 0.5 + 0.5 * np.sin(yy * (math.tau / 22.0))
     col_arr = np.array([154, 118, 82], dtype="float32") + (log_h[:, :, None] - 0.5) * 28 + (n_tile[:, :, None] - 0.5) * 16
@@ -496,7 +569,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=218)
     put_h(0, 2, 0.25 + 0.6 * log_h + 0.1 * n_tile)
 
-    # (1,2) Soft sage/blue-grey house siding.
+    # (1,2) Sage/blue-grey house siding.
     x0, y0 = tile_box(1, 2)
     col_arr = np.array([148, 166, 162], dtype="float32") + (lap[:, :, None] - 0.5) * 20 + (n_tile[:, :, None] - 0.5) * 12
     atlas.paste(Image.fromarray(np.clip(col_arr, 0, 255).astype("uint8")), (x0, y0))
@@ -514,7 +587,7 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=220)
     put_h(2, 2, np.where(sgap, 0.25, 0.65 + 0.15 * ((yy % 20) / 20.0)))
 
-    # (3,2) Aviation red/white checkerboard (water tower / windsock / mast).
+    # (3,2) Aviation red/white checkerboard.
     x0, y0 = tile_box(3, 2)
     chk = (((xx // 64).astype("int32") + (yy // 64).astype("int32")) % 2) == 0
     col_arr = np.where(chk[:, :, None], np.array([216, 68, 46], dtype="float32"), np.array([238, 236, 228], dtype="float32"))
@@ -523,31 +596,31 @@ def _make_arch_atlas(folder, rng):
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=145)
     put_h(3, 2, 0.5 + (n_tile - 0.5) * 0.15)
 
-    # (0,3) Painted white steel / silos / parked GA aircraft.
+    # (0,3) Painted white steel (wind turbines, silos, aircraft, tanks).
     x0, y0 = tile_box(0, 3)
     band = ((yy % 64) < 3).astype("float32")
-    col_arr = np.array([222, 226, 228], dtype="float32") - band[:, :, None] * 18 + (n_tile[:, :, None] - 0.5) * 10
+    col_arr = np.array([228, 232, 234], dtype="float32") - band[:, :, None] * 14 + (n_tile[:, :, None] - 0.5) * 8
     atlas.paste(Image.fromarray(np.clip(col_arr, 0, 255).astype("uint8")), (x0, y0))
-    rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=120)
+    rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=115)
     put_h(0, 3, 0.55 - 0.25 * band + (n_tile - 0.5) * 0.1)
 
-    # (1,3) Dark steel / vehicle chassis / tires.
+    # (1,3) Dark structural steel / pylons / bridge girders / chassis.
     x0, y0 = tile_box(1, 3)
-    col_arr = np.array([52, 56, 62], dtype="float32") + (n_tile[:, :, None] - 0.5) * 14
+    col_arr = np.array([58, 64, 70], dtype="float32") + (n_tile[:, :, None] - 0.5) * 14
     atlas.paste(Image.fromarray(np.clip(col_arr, 0, 255).astype("uint8")), (x0, y0))
-    rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=165)
+    rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=155)
     put_h(1, 3, 0.5 + (n_tile - 0.5) * 0.15)
 
-    # (2,3) Warm ochre stucco house wall.
+    # (2,3) Warm ochre stucco / commercial wall.
     x0, y0 = tile_box(2, 3)
     col_arr = np.array([204, 178, 134], dtype="float32") + (n_tile[:, :, None] - 0.5) * 20
     atlas.paste(Image.fromarray(np.clip(col_arr, 0, 255).astype("uint8")), (x0, y0))
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=226)
     put_h(2, 3, 0.5 + (n_tile - 0.5) * 0.35)
 
-    # (3,3) Aviation safety orange / yellow accents (fuel truck, windsock, PAPI).
+    # (3,3) Aviation safety orange / shipping containers / industrial accents.
     x0, y0 = tile_box(3, 3)
-    col_arr = np.array([228, 128, 36], dtype="float32") + (n_tile[:, :, None] - 0.5) * 14
+    col_arr = np.array([224, 118, 34], dtype="float32") + (n_tile[:, :, None] - 0.5) * 14
     atlas.paste(Image.fromarray(np.clip(col_arr, 0, 255).astype("uint8")), (x0, y0))
     rdraw.rectangle((x0, y0, x0 + T, y0 + T), fill=130)
     put_h(3, 3, 0.5 + (n_tile - 0.5) * 0.12)
@@ -556,11 +629,10 @@ def _make_arch_atlas(folder, rng):
     Image.fromarray(_height_to_normal(height, strength=3.0)).save(folder / "arch_atlas_n.jpg", quality=88)
     rough.save(folder / "arch_atlas_r.jpg", quality=88)
 
-    # Glossy blue-tinted sky-reflecting architectural glass (128 x 128).
+    # Glossy blue-tinted sky-reflecting glass & photovoltaic solar cells.
     g = np.zeros((128, 128, 3), dtype="float32")
     gy = np.linspace(0.0, 1.0, 128, dtype="float32")[:, None]
-    g[:, :] = np.array([74, 118, 154]) * (1.0 - gy[:, :, None]) + np.array([42, 68, 92]) * gy[:, :, None]
-    # Window mullion frame border.
+    g[:, :] = np.array([62, 108, 152]) * (1.0 - gy[:, :, None]) + np.array([34, 58, 92]) * gy[:, :, None]
     g[:5, :] = g[-5:, :] = g[:, :5] = g[:, -5:] = np.array([44, 50, 56])
     g[62:66, :] = g[:, 62:66] = np.array([56, 64, 72])
     Image.fromarray(np.clip(g, 0, 255).astype("uint8")).save(folder / "glass.jpg", quality=92)
@@ -582,27 +654,29 @@ def surface_meshes(folder):
     plane("ground", -300, 468, -256, 256, 0.001)
     plane("pad", -3, 3, -3, 3, 0.006)
 
-    # Four non-overlapping quads avoid depth fighting with the airfield.
+    # Four non-overlapping quads span [-WORLD_HALF, WORLD_HALF]^2 around the airfield.
+    W = int(WORLD_HALF)
     with (folder / "pastures.obj").open("w") as obj:
         obj.write("mtllib surfaces.mtl\no pastures\nusemtl farmland\nvn 0 0 1\n")
         for i, (w, e, s, n) in enumerate([
-            (-2400, 2400, -2400, -256), (-2400, 2400, 256, 2400),
-            (-2400, -300, -256, 256), (468, 2400, -256, 256),
+            (-W, W, -W, -256), (-W, W, 256, W),
+            (-W, -300, -256, 256), (468, W, -256, 256),
         ]):
             for x, y in ((w, s), (e, s), (e, n), (w, n)):
-                obj.write(f"v {x} {y} .001\nvt {(x + 2400) / 4800:.7f} {(y + 2400) / 4800:.7f}\n")
+                obj.write(f"v {x} {y} .001\nvt {(x + WORLD_HALF) / (2 * WORLD_HALF):.7f} {(y + WORLD_HALF) / (2 * WORLD_HALF):.7f}\n")
             ids = [4 * i + j for j in (1, 2, 3, 4)]
             obj.write("f " + " ".join(f"{j}/{j}/1" for j in ids) + "\n")
 
+    # Expanded sky dome (r = 8200 m) encloses the entire 7.6 km valley and outer snow-capped mountains.
     vertices, faces = [], []
     segments, rings = 72, 18
     for j in range(rings + 1):
-        el = -0.10 + (math.pi / 2 + 0.10) * j / rings
+        el = -0.08 + (math.pi / 2 + 0.08) * j / rings
         for i in range(segments + 1):
             az = 2 * math.pi * i / segments
             x, y, z = math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)
             vertices.extend((
-                f"v {75 + 5200 * x:.2f} {5200 * y:.2f} {5200 * z:.2f}",
+                f"v {75 + 8200 * x:.1f} {8200 * y:.1f} {8200 * z:.1f}",
                 f"vt {i / segments:.5f} {j / rings:.5f}",
                 f"vn {-x:.5f} {-y:.5f} {-z:.5f}",
             ))
@@ -654,7 +728,6 @@ class MeshBuilder:
         self.f.append((base, base + 2, base + 3))
 
     def box_tile(self, x, y, z, dx, dy, dz, tile, yaw=0.0, skip_bottom=True):
-        """Axis-aligned or yaw-rotated box UV-mapped into a 4x4 atlas tile (col, row)."""
         col, row = tile
         u0, u1 = (col + 0.02) * 0.25, (col + 0.98) * 0.25
         v0, v1 = 1.0 - (row + 0.98) * 0.25, 1.0 - (row + 0.02) * 0.25
@@ -707,31 +780,126 @@ class MeshBuilder:
         (folder / f"{self.name}.obj").write_text("".join(lines))
 
 
-def _woodlot_zones():
-    """Consistent forest woodlot centers (cx, cy, rx, ry) shared between ground texture and tree placement."""
-    return (
-        (-160, 145, 110, 62), (95, 155, 115, 58), (345, 140, 105, 65),
-        (-185, -140, 115, 68), (85, -145, 125, 62), (355, -155, 120, 72),
-        (-480, 95, 150, 95), (-490, -165, 145, 90), (585, 65, 155, 100),
-        (560, -245, 150, 95), (45, 420, 175, 105), (-290, 410, 165, 95),
-        (460, 435, 165, 105), (40, -455, 185, 105), (445, -485, 170, 110),
-        (-590, 420, 175, 110), (-640, -460, 175, 115), (780, -35, 160, 120),
+def _build_rolling_terrain(folder):
+    """Smooth-shaded 3D rolling hills across [-3550, 3550]^2 rising cleanly out of the flat airfield basin."""
+    mesh = MeshBuilder("terrain")
+    N = 160
+    span = 3550.0
+    step = (2.0 * span) / N
+    pts = []
+    for j in range(N + 1):
+        y = -span + j * step
+        row = []
+        for i in range(N + 1):
+            x = -span + i * step
+            z = terrain_z(x, y)
+            u = (x + WORLD_HALF) / (2.0 * WORLD_HALF)
+            v = (y + WORLD_HALF) / (2.0 * WORLD_HALF)
+            row.append(((x, y, z), (u, v)))
+        pts.append(row)
+
+    # Smooth vertex normals across the rolling-hills heightfield.
+    norms = []
+    for j in range(N + 1):
+        nrow = []
+        for i in range(N + 1):
+            zL = pts[j][max(0, i - 1)][0][2]
+            zR = pts[j][min(N, i + 1)][0][2]
+            zD = pts[max(0, j - 1)][i][0][2]
+            zU = pts[min(N, j + 1)][i][0][2]
+            dzdx = (zR - zL) / (2.0 * step)
+            dzdy = (zU - zD) / (2.0 * step)
+            nx, ny, nz = -dzdx, -dzdy, 1.0
+            L = math.hypot(nx, ny, nz)
+            nrow.append((nx / L, ny / L, nz / L))
+        norms.append(nrow)
+
+    for j in range(N):
+        for i in range(N):
+            p0, uv0 = pts[j][i]
+            p1, uv1 = pts[j][i + 1]
+            p2, uv2 = pts[j + 1][i + 1]
+            p3, uv3 = pts[j + 1][i]
+            # Skip completely flat quads inside the airfield basin (avoid z-fighting with ground/pastures).
+            if max(p0[2], p1[2], p2[2], p3[2]) < 0.08:
+                continue
+            mesh.add_quad(p0, p1, p2, p3, uv0, uv1, uv2, uv3,
+                          norms[j][i], norms[j][i + 1], norms[j + 1][i + 1], norms[j + 1][i])
+    mesh.write(folder)
+
+
+def _build_mountains(folder):
+    """Smooth-shaded outer snow-capped alpine mountain ring enclosing the 7.6 km valley."""
+    hills = MeshBuilder("hills")
+    seg = 240
+    ranges = (
+        (3450.0, 4450.0, 185.0, 105.0, 0.55, 0.2),   # inner alpine foothills
+        (4350.0, 5850.0, 420.0, 235.0, 1.00, 1.7),   # outer snow-capped peaks (sky clearly visible above)
     )
+    rings = 7
+    for r_inner, r_outer, h_base, h_amp, v_max, phase in ranges:
+        grid = []
+        for j in range(rings + 1):
+            t = j / rings
+            prof = math.sin(min(1.0, t / 0.68) * math.pi * 0.5) if t <= 0.68 else math.cos(((t - 0.68) / 0.32) * math.pi * 0.42)
+            r_ring = r_inner + (r_outer - r_inner) * t
+            row_pts = []
+            for i in range(seg + 1):
+                a = i * math.tau / seg
+                h_crest = h_base + h_amp * (
+                    0.44 * math.sin(3 * a + phase)
+                    + 0.27 * math.cos(7 * a - phase * 1.4)
+                    + 0.19 * math.sin(13 * a + phase * 2.1)
+                    + 0.10 * math.cos(23 * a)
+                )
+                z = -5.0 + (h_crest + 5.0) * (prof ** 1.15)
+                x = 75.0 + r_ring * math.cos(a)
+                y = r_ring * math.sin(a)
+                u = (i / seg) * 5.0
+                v = v_max * min(1.0, max(0.0, z / 560.0))
+                row_pts.append(((x, y, z), (u, v)))
+            grid.append(row_pts)
+
+        normals = []
+        for j in range(rings + 1):
+            nrows = []
+            for i in range(seg + 1):
+                pL = grid[j][max(0, i - 1)][0]
+                pR = grid[j][min(seg, i + 1)][0]
+                pD = grid[max(0, j - 1)][i][0]
+                pU = grid[min(rings, j + 1)][i][0]
+                tx, ty, tz = pR[0] - pL[0], pR[1] - pL[1], pR[2] - pL[2]
+                bx, by, bz = pU[0] - pD[0], pU[1] - pD[1], pU[2] - pD[2]
+                nx, ny, nz = ty * bz - tz * by, tz * bx - tx * bz, tx * by - ty * bx
+                if nz < 0:
+                    nx, ny, nz = -nx, -ny, -nz
+                L = math.hypot(nx, ny, nz) or 1.0
+                nrows.append((nx / L, ny / L, nz / L))
+            normals.append(nrows)
+
+        for j in range(rings):
+            for i in range(seg):
+                p0, uv0 = grid[j][i]
+                p1, uv1 = grid[j][i + 1]
+                p2, uv2 = grid[j + 1][i + 1]
+                p3, uv3 = grid[j + 1][i]
+                hills.add_quad(p0, p1, p2, p3, uv0, uv1, uv2, uv3,
+                               normals[j][i], normals[j][i + 1], normals[j + 1][i + 1], normals[j + 1][i])
+    hills.write(folder)
 
 
 def _clear_for_tree(x, y, building_boxes):
-    """Ensure trees never block the runway, approach corridors, apron, roads, creek, or buildings."""
+    """Ensure trees never block the runway, approach corridors, apron, roads, river, or buildings."""
     if -42 <= x <= 265 and -30 <= y <= 38:
-        return False  # Runway + infield safety corridor
+        return False
     if 2 <= x <= 104 and 8 <= y <= 56:
-        return False  # North apron & FBO hangars
+        return False
     if 128 <= x <= 200 and -62 <= y <= -18:
-        return False  # South maintenance apron
+        return False
     if abs(y - 62) < 9 and -300 <= x <= 470:
-        return False  # Main county access road
-    if abs(x - _creek_x(y)) < 9.5:
-        return False  # Keep creek channel open
-    # Village road clearings
+        return False
+    if abs(x - _creek_x(y)) < 11.0:
+        return False
     if 135 <= x <= 455 and any(abs(y - yr) < 7.5 for yr in (180, 240, 300)):
         return False
     if 65 <= y <= 335 and any(abs(x - xr) < 7.5 for xr in (160, 245, 330, 415)):
@@ -740,84 +908,84 @@ def _clear_for_tree(x, y, building_boxes):
         return False
     if -315 <= y <= -95 and any(abs(x - xr) < 7.5 for xr in (-360, -260, -160)):
         return False
+    if 815 <= x <= 1185 and any(abs(y - yr) < 7.5 for yr in (-120, -200, -280, 600, 690, 780)):
+        return False
     for bx, by, br in building_boxes:
         if (x - bx) ** 2 + (y - by) ** 2 < br * br:
             return False
     return True
 
 
-def _add_conifer(trunks, conifers, x, y, h, rng):
-    """Layered scalloped spruce/pine with textured bark trunk & 4-5 irregular evergreen tiers."""
-    lean_x = rng.uniform(-0.025, 0.025) * h
-    lean_y = rng.uniform(-0.025, 0.025) * h
+def _add_conifer(trunks, conifers, x, y, z0, h, rng, detail=True):
+    """Layered scalloped spruce/pine embedded cleanly into terrain height z0."""
+    lean_x = rng.uniform(-0.022, 0.022) * h
+    lean_y = rng.uniform(-0.022, 0.022) * h
     r_trunk = h * 0.036
-    # 6-sided tapered bark trunk.
-    n_t = 6
+    zb = z0 - 0.6  # embed root collar into hillside slope
+    n_t = 5
     for i in range(n_t):
         a0, a1 = i * math.tau / n_t, (i + 1) * math.tau / n_t
         c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
-        p0 = (x + r_trunk * c0, y + r_trunk * s0, 0.0)
-        p1 = (x + r_trunk * c1, y + r_trunk * s1, 0.0)
-        p2 = (x + lean_x * 0.55 + r_trunk * 0.45 * c1, y + lean_y * 0.55 + r_trunk * 0.45 * s1, h * 0.62)
-        p3 = (x + lean_x * 0.55 + r_trunk * 0.45 * c0, y + lean_y * 0.55 + r_trunk * 0.45 * s0, h * 0.62)
+        p0 = (x + r_trunk * c0, y + r_trunk * s0, zb)
+        p1 = (x + r_trunk * c1, y + r_trunk * s1, zb)
+        p2 = (x + lean_x * 0.55 + r_trunk * 0.45 * c1, y + lean_y * 0.55 + r_trunk * 0.45 * s1, z0 + h * 0.62)
+        p3 = (x + lean_x * 0.55 + r_trunk * 0.45 * c0, y + lean_y * 0.55 + r_trunk * 0.45 * s0, z0 + h * 0.62)
         trunks.add_quad(p0, p1, p2, p3, (i / n_t, 0.0), ((i + 1) / n_t, 0.0), ((i + 1) / n_t, 1.0), (i / n_t, 1.0),
                         (c0, s0, 0.0), (c1, s1, 0.0), (c1, s1, 0.0), (c0, s0, 0.0))
 
-    # 4 scalloped bough tiers (alternating star radii give rich evergreen bough silhouette).
-    tiers = ((0.18, 0.48, 0.29), (0.36, 0.66, 0.25), (0.54, 0.84, 0.19), (0.72, 1.00, 0.12))
-    n_b = 10
+    tiers = ((0.18, 0.48, 0.29), (0.36, 0.66, 0.25), (0.54, 0.84, 0.19), (0.72, 1.00, 0.12)) if detail else (
+        (0.18, 0.56, 0.29), (0.44, 0.80, 0.23), (0.68, 1.00, 0.14)
+    )
+    n_b = 8 if detail else 6
     phase0 = rng.uniform(0.0, math.tau)
     for idx, (z0f, z1f, rf) in enumerate(tiers):
-        z0, z1 = h * z0f, h * z1f
+        za, zc = z0 + h * z0f, z0 + h * z1f
         cx0, cy0 = x + lean_x * z0f, y + lean_y * z0f
         cx1, cy1 = x + lean_x * z1f, y + lean_y * z1f
         r_base = h * rf
-        ph = phase0 + idx * 0.35
-        tip = (cx1, cy1, z1)
+        ph = phase0 + idx * 0.42
+        tip = (cx1, cy1, zc)
         ring = []
         for i in range(n_b):
             ang = ph + i * math.tau / n_b
             scallop = 1.12 if (i % 2 == 0) else 0.78
             r = r_base * scallop
-            ring.append((cx0 + r * math.cos(ang), cy0 + r * math.sin(ang), z0, math.cos(ang), math.sin(ang)))
+            ring.append((cx0 + r * math.cos(ang), cy0 + r * math.sin(ang), za, math.cos(ang), math.sin(ang)))
         for i in range(n_b):
             j = (i + 1) % n_b
-            p0 = ring[i][:3]
-            p1 = ring[j][:3]
+            p0, p1 = ring[i][:3], ring[j][:3]
             n0 = (ring[i][3] * 0.85, ring[i][4] * 0.85, 0.52)
             n1 = (ring[j][3] * 0.85, ring[j][4] * 0.85, 0.52)
             ua, ub = i / n_b, (i + 1) / n_b
             conifers.add_tri(p0, p1, tip, (ua, 0.0), (ub, 0.0), ((ua + ub) * 0.5, 1.0), n0, n1, (0.0, 0.0, 1.0))
 
 
-def _add_deciduous(trunks, deciduous, x, y, h, rng):
-    """Organic multi-lobe deciduous tree (oak/maple/birch/autumn) mapped to 2x2 leaves atlas."""
+def _add_deciduous(trunks, deciduous, x, y, z0, h, rng, detail=True):
+    """Organic multi-lobe deciduous tree embedded cleanly into terrain height z0."""
     r_trunk = h * 0.042
-    n_t = 6
-    trunk_h = h * 0.44
+    n_t = 5
+    zb = z0 - 0.6
+    trunk_top = z0 + h * 0.44
     for i in range(n_t):
         a0, a1 = i * math.tau / n_t, (i + 1) * math.tau / n_t
         c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
-        p0 = (x + r_trunk * c0, y + r_trunk * s0, 0.0)
-        p1 = (x + r_trunk * c1, y + r_trunk * s1, 0.0)
-        p2 = (x + r_trunk * 0.65 * c1, y + r_trunk * 0.65 * s1, trunk_h)
-        p3 = (x + r_trunk * 0.65 * c0, y + r_trunk * 0.65 * s0, trunk_h)
+        p0 = (x + r_trunk * c0, y + r_trunk * s0, zb)
+        p1 = (x + r_trunk * c1, y + r_trunk * s1, zb)
+        p2 = (x + r_trunk * 0.65 * c1, y + r_trunk * 0.65 * s1, trunk_top)
+        p3 = (x + r_trunk * 0.65 * c0, y + r_trunk * 0.65 * s0, trunk_top)
         trunks.add_quad(p0, p1, p2, p3, (i / n_t, 0.0), ((i + 1) / n_t, 0.0), ((i + 1) / n_t, 1.0), (i / n_t, 1.0),
                         (c0, s0, 0.0), (c1, s1, 0.0), (c1, s1, 0.0), (c0, s0, 0.0))
 
-    # Pick one of the 4 quadrants of leaves.jpg (mostly lush greens, ~12% golden autumn accent).
     pick = rng.random()
-    col, row = (1, 1) if pick < 0.12 else ((0, 0), (1, 0), (0, 1))[int(pick * 100) % 3]
+    col, row = (1, 1) if pick < 0.13 else ((0, 0), (1, 0), (0, 1))[int(pick * 100) % 3]
     u0, u1 = col * 0.5 + 0.02, (col + 1) * 0.5 - 0.02
     v0, v1 = 1.0 - (row + 1) * 0.5 + 0.02, 1.0 - row * 0.5 - 0.02
 
-    # 3 overlapping rounded irregular canopy lobes.
-    lobes = [
-        (0.0, 0.0, h * 0.72, h * 0.30, h * 0.27),
-        (rng.uniform(-0.14, 0.14) * h, rng.uniform(-0.14, 0.14) * h, h * 0.60, h * 0.25, h * 0.22),
-        (rng.uniform(-0.14, 0.14) * h, rng.uniform(-0.14, 0.14) * h, h * 0.63, h * 0.24, h * 0.21),
-    ]
-    n_seg = 7
+    lobes = [(0.0, 0.0, z0 + h * 0.72, h * 0.30, h * 0.27),
+             (rng.uniform(-0.14, 0.14) * h, rng.uniform(-0.14, 0.14) * h, z0 + h * 0.60, h * 0.25, h * 0.22)]
+    if detail:
+        lobes.append((rng.uniform(-0.14, 0.14) * h, rng.uniform(-0.14, 0.14) * h, z0 + h * 0.63, h * 0.24, h * 0.21))
+    n_seg = 6 if detail else 5
     for ox, oy, cz, rx, rz in lobes:
         cx, cy = x + ox, y + oy
         top = (cx, cy, cz + rz)
@@ -847,14 +1015,17 @@ def _add_deciduous(trunks, deciduous, x, y, h, rng):
 
 def _add_pitched_building(bldg, glass, x, y, w, d, h, roof_h, wall_tile, roof_tile, yaw=0.0,
                           door_tile=None, windows=True, chimney=False):
-    """Detailed textured building with pitched gable roof, overhanging eaves, windows, and optional chimney."""
-    bldg.box_tile(x, y, 0.0, w, d, h, wall_tile, yaw=yaw)
+    """Textured pitched-roof building with concrete hillside foundation skirt so it never floats on slopes."""
+    z0 = terrain_z(x, y)
+    if z0 > 0.1:
+        # Solid concrete plinth embedded 3.5 m into sloped hillsides.
+        bldg.box_tile(x, y, z0 - 3.5, w + 0.4, d + 0.4, 3.6, (3, 1), yaw=yaw)
+    bldg.box_tile(x, y, z0, w, d, h, wall_tile, yaw=yaw)
     c, s = math.cos(yaw), math.sin(yaw)
 
     def pt(lx, ly, lz):
-        return (x + lx * c - ly * s, y + lx * s + ly * c, lz)
+        return (x + lx * c - ly * s, y + lx * s + ly * c, z0 + lz)
 
-    # Gable triangles (left & right ends) + overhanging pitched roof slabs.
     col_w, row_w = wall_tile
     uw0, uw1 = (col_w + 0.02) * 0.25, (col_w + 0.98) * 0.25
     vw0, vw1 = 1.0 - (row_w + 0.98) * 0.25, 1.0 - (row_w + 0.02) * 0.25
@@ -874,15 +1045,14 @@ def _add_pitched_building(bldg, glass, x, y, w, d, h, roof_h, wall_tile, roof_ti
                   pt(ox, 0.0, h + roof_h + 0.08), (ur0, vr0), (ur1, vr0), (ur1, vr1), (ur0, vr1))
 
     if door_tile is not None:
-        bldg.box_tile(x + (hy + 0.06) * s, y - (hy + 0.06) * c, 0.0, w * 0.68, 0.14, h * 0.84, door_tile, yaw=yaw)
+        bldg.box_tile(x + (hy + 0.06) * s, y - (hy + 0.06) * c, z0, w * 0.68, 0.14, h * 0.84, door_tile, yaw=yaw)
 
     if chimney:
         cx_l, cy_l = hx * 0.45, hy * 0.35
-        bldg.box_tile(x + cx_l * c - cy_l * s, y + cx_l * s + cy_l * c, h + roof_h * 0.3,
+        bldg.box_tile(x + cx_l * c - cy_l * s, y + cx_l * s + cy_l * c, z0 + h + roof_h * 0.3,
                       0.75, 0.75, roof_h * 0.95 + 0.6, (1, 1), yaw=yaw)
 
     if windows:
-        # Reflective glass windows on front & back facades (plus upper floor if tall).
         rows_z = [h * 0.42] if h < 4.8 else [h * 0.28, h * 0.68]
         n_win = max(2, min(5, int(w / 3.4)))
         for wz in rows_z:
@@ -903,14 +1073,12 @@ def _add_pitched_building(bldg, glass, x, y, w, d, h, roof_h, wall_tile, roof_ti
 
 
 def _add_control_tower(bldg, glass, x, y):
-    """Airfield control tower with concrete shaft, catwalk, reflective octagonal glass cab, and roof radar."""
-    bldg.box_tile(x, y, 0.0, 6.2, 6.2, 3.2, (3, 1))
-    bldg.cylinder_tile(x, y, 3.2, 8.2, 2.35, 1.95, (3, 1), n=8)
-    # Observation catwalk deck.
-    bldg.cylinder_tile(x, y, 11.2, 0.45, 3.45, 3.45, (1, 3), n=8)
-    # Angled glass cab (8 panes flaring outward toward the roof!).
+    z0 = terrain_z(x, y)
+    bldg.box_tile(x, y, z0, 6.2, 6.2, 3.2, (3, 1))
+    bldg.cylinder_tile(x, y, z0 + 3.2, 8.2, 2.35, 1.95, (3, 1), n=8)
+    bldg.cylinder_tile(x, y, z0 + 11.2, 0.45, 3.45, 3.45, (1, 3), n=8)
     n = 8
-    r_bot, r_top, z_bot, z_top = 2.45, 2.95, 11.65, 14.15
+    r_bot, r_top, z_bot, z_top = 2.45, 2.95, z0 + 11.65, z0 + 14.15
     for i in range(n):
         a0, a1 = i * math.tau / n, (i + 1) * math.tau / n
         c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
@@ -919,40 +1087,142 @@ def _add_control_tower(bldg, glass, x, y):
         p2 = (x + r_top * c1, y + r_top * s1, z_top)
         p3 = (x + r_top * c0, y + r_top * s0, z_top)
         glass.add_quad(p0, p1, p2, p3, (0, 0), (1, 0), (1, 1), (0, 1))
-    # Overhanging roof + radar dome + red/white antenna mast.
-    bldg.cylinder_tile(x, y, 14.15, 0.55, 3.55, 3.25, (2, 0), n=8)
-    bldg.cylinder_tile(x, y, 14.70, 0.90, 1.1, 0.85, (0, 3), n=10)
-    bldg.cylinder_tile(x + 1.4, y, 14.70, 3.6, 0.10, 0.05, (3, 2), n=6)
+    bldg.cylinder_tile(x, y, z0 + 14.15, 0.55, 3.55, 3.25, (2, 0), n=8)
+    bldg.cylinder_tile(x, y, z0 + 14.70, 0.90, 1.1, 0.85, (0, 3), n=10)
+    bldg.cylinder_tile(x + 1.4, y, z0 + 14.70, 3.6, 0.10, 0.05, (3, 2), n=6)
 
 
 def _add_water_tower(bldg, x, y):
-    """Iconic aviation checkered red/white water tower on 4 steel legs."""
+    z0 = terrain_z(x, y)
     for sx in (-2.4, 2.4):
         for sy in (-2.4, 2.4):
-            bldg.box_tile(x + sx, y + sy, 0.0, 0.42, 0.42, 12.2, (1, 3))
-    bldg.cylinder_tile(x, y, 11.8, 0.4, 3.6, 3.6, (1, 3), n=14)
-    bldg.cylinder_tile(x, y, 12.2, 5.4, 3.4, 3.4, (3, 2), n=16)
-    bldg.cylinder_tile(x, y, 17.6, 2.2, 3.5, 0.15, (2, 0), n=16)
+            bldg.box_tile(x + sx, y + sy, z0 - 2.0, 0.42, 0.42, 14.2, (1, 3))
+    bldg.cylinder_tile(x, y, z0 + 11.8, 0.4, 3.6, 3.6, (1, 3), n=14)
+    bldg.cylinder_tile(x, y, z0 + 12.2, 5.4, 3.4, 3.4, (3, 2), n=16)
+    bldg.cylinder_tile(x, y, z0 + 17.6, 2.2, 3.5, 0.15, (2, 0), n=16)
+
+
+def _add_wind_turbine(bldg, x, y, yaw=0.0, blade_phase=0.0):
+    """Tall hilltop 3-blade wind turbine (48 m hub height, 23 m blades) — awesome aerial landmark!"""
+    z0 = terrain_z(x, y)
+    hub_h = 48.0
+    bldg.cylinder_tile(x, y, z0 - 2.5, 3.2, 3.4, 2.8, (3, 1), n=10)       # concrete base
+    bldg.cylinder_tile(x, y, z0 + 0.5, hub_h, 1.95, 0.92, (0, 3), n=10)    # tapered white tower
+    c, s = math.cos(yaw), math.sin(yaw)
+    bldg.box_tile(x, y, z0 + hub_h - 0.8, 6.2, 2.3, 2.3, (0, 3), yaw=yaw)  # nacelle
+    # Nose spinner + 3 swept white turbine blades with red tips.
+    hx, hy, hz = x + 3.4 * c, y + 3.4 * s, z0 + hub_h + 0.35
+    bldg.cylinder_tile(hx, hy, hz - 0.85, 1.7, 0.95, 0.95, (0, 3), n=8)
+    # Plane perpendicular to nacelle heading (c, s, 0): right vector (-s, c, 0), up vector (0, 0, 1).
+    rx, ry = -s, c
+    for k in range(3):
+        a = blade_phase + k * (math.tau / 3.0)
+        ca, sa = math.cos(a), math.sin(a)
+        dx_b, dy_b, dz_b = rx * ca, ry * ca, sa
+        # Blade chord vector perpendicular to span in rotor plane.
+        px_b, py_b, pz_b = -rx * sa, -ry * sa, ca
+        # Main white blade (0..19 m) + red safety tip (19..23 m).
+        for r0, r1, w0, w1, tile in ((0.8, 19.0, 1.05, 0.42, (0, 3)), (19.0, 23.0, 0.42, 0.16, (3, 2))):
+            col, row = tile
+            u0, u1 = (col + 0.05) * 0.25, (col + 0.95) * 0.25
+            v0, v1 = 1.0 - (row + 0.95) * 0.25, 1.0 - (row + 0.05) * 0.25
+            p0 = (hx + dx_b * r0 - px_b * w0, hy + dy_b * r0 - py_b * w0, hz + dz_b * r0 - pz_b * w0)
+            p1 = (hx + dx_b * r0 + px_b * w0, hy + dy_b * r0 + py_b * w0, hz + dz_b * r0 + pz_b * w0)
+            p2 = (hx + dx_b * r1 + px_b * w1, hy + dy_b * r1 + py_b * w1, hz + dz_b * r1 + pz_b * w1)
+            p3 = (hx + dx_b * r1 - px_b * w1, hy + dy_b * r1 - py_b * w1, hz + dz_b * r1 - pz_b * w1)
+            # Double-sided blade quad so it renders cleanly from front and behind.
+            bldg.add_quad(p0, p1, p2, p3, (u0, v0), (u1, v0), (u1, v1), (u0, v1))
+            bldg.add_quad(p3, p2, p1, p0, (u0, v0), (u1, v0), (u1, v1), (u0, v1))
+
+
+def _add_radio_tower(bldg, x, y, height=44.0):
+    """Red/white hilltop broadcast / telecom lattice tower + equipment shelter."""
+    z0 = terrain_z(x, y)
+    bldg.box_tile(x, y, z0 - 2.0, 5.5, 5.5, 2.5, (3, 1))
+    bldg.cylinder_tile(x, y, z0 + 0.4, height, 1.55, 0.22, (3, 2), n=6)
+    # Microwave dish platforms.
+    for dz, rad in ((height * 0.55, 2.1), (height * 0.80, 1.6)):
+        bldg.cylinder_tile(x, y, z0 + dz, 0.35, rad, rad, (1, 3), n=8)
+    bldg.box_tile(x, y, z0 + height, 0.65, 0.65, 0.85, (3, 3))  # beacon cap
+    bldg.box_tile(x + 5.8, y, z0 - 1.5, 5.0, 4.0, 4.4, (3, 1))  # equipment hut
+
+
+def _add_power_pylon(bldg, x, y, yaw=0.0):
+    """High-voltage steel transmission tower with dual crossarms marching over the valley & hills."""
+    z0 = terrain_z(x, y)
+    bldg.cylinder_tile(x, y, z0 - 2.5, 26.0, 2.4, 0.55, (1, 3), n=4)
+    bldg.box_tile(x, y, z0 + 16.5, 1.2, 13.5, 0.85, (1, 3), yaw=yaw)
+    bldg.box_tile(x, y, z0 + 21.8, 1.0, 10.5, 0.75, (1, 3), yaw=yaw)
+    bldg.cylinder_tile(x, y, z0 + 23.5, 3.2, 0.55, 0.08, (1, 3), n=4)
+
+
+def _add_solar_farm(bldg, glass, x0, y0, rows=5, cols=6):
+    """Grid of tilted blue photovoltaic solar arrays + inverter station."""
+    for r in range(rows):
+        for c in range(cols):
+            px, py = x0 + c * 9.5, y0 + r * 7.5
+            z0 = terrain_z(px, py)
+            bldg.box_tile(px, py, z0 - 0.5, 0.4, 0.4, 1.6, (1, 3))
+            # Tilted south-facing solar panel quad.
+            p0 = (px - 3.6, py - 1.8, z0 + 0.9)
+            p1 = (px + 3.6, py - 1.8, z0 + 0.9)
+            p2 = (px + 3.6, py + 1.8, z0 + 2.6)
+            p3 = (px - 3.6, py + 1.8, z0 + 2.6)
+            glass.add_quad(p0, p1, p2, p3, (0, 0), (1, 0), (1, 1), (0, 1))
+            bldg.add_quad(p3, p2, p1, p0, (0.26, 0.02), (0.48, 0.02), (0.48, 0.24), (0.26, 0.24))
+    z_s = terrain_z(x0 - 10, y0 + 12)
+    bldg.box_tile(x0 - 10, y0 + 12, z_s - 1.5, 7.0, 5.0, 4.6, (0, 0))
+
+
+def _add_bridge(bldg, y_pos):
+    """Steel girder highway bridge spanning the winding valley river at y_pos."""
+    cx = _creek_x(y_pos)
+    z0 = terrain_z(cx, y_pos)
+    deck_z = max(z0, 0.0) + 2.6
+    # Concrete abutments + deck + steel side trusses.
+    bldg.box_tile(cx - 16.0, y_pos, z0 - 1.0, 5.0, 11.5, 4.0, (3, 1))
+    bldg.box_tile(cx + 16.0, y_pos, z0 - 1.0, 5.0, 11.5, 4.0, (3, 1))
+    bldg.box_tile(cx, y_pos, deck_z, 34.0, 10.6, 0.8, (3, 1))
+    for side in (-5.1, 5.1):
+        bldg.box_tile(cx, y_pos + side, deck_z + 0.8, 32.0, 0.45, 3.8, (1, 3))
+        for bx in (-12, -4, 4, 12):
+            bldg.box_tile(cx + bx, y_pos + side, deck_z + 0.8, 0.55, 0.65, 4.4, (1, 3))
+    # Overhead steel cross-braces so pilots can even fly over/under!
+    for bx in (-12, -4, 4, 12):
+        bldg.box_tile(cx + bx, y_pos, deck_z + 4.8, 0.55, 10.6, 0.55, (1, 3))
+
+
+def _add_industrial_yard(bldg, glass, x, y, yaw=0.0):
+    """Warehouse, storage tanks, and stacked shipping containers."""
+    _add_pitched_building(bldg, glass, x, y, 32, 16, 6.8, 2.4, (0, 0), (2, 0), yaw=yaw, door_tile=(1, 0))
+    _add_pitched_building(bldg, glass, x + 28, y - 20, 22, 12, 5.4, 2.0, (3, 1), (2, 2), yaw=yaw, door_tile=(1, 0))
+    for i, (ox, oy, tile) in enumerate((
+        (-16, -18, (3, 3)), (-16, -21.5, (1, 2)), (-16, -18, (0, 3)),
+        (-2, -19, (3, 0)), (-2, -22.5, (3, 3)),
+    )):
+        z_c = terrain_z(x + ox, y + oy) + (2.7 if i == 2 else 0.0)
+        bldg.box_tile(x + ox, y + oy, z_c - (0.0 if i == 2 else 1.0), 11.5, 2.5, 2.7 + (0.0 if i == 2 else 1.0),
+                      tile, yaw=yaw)
+    for ty in (18, 28):
+        z_t = terrain_z(x - 18, y + ty)
+        bldg.cylinder_tile(x - 18, y + ty, z_t - 1.5, 8.5, 4.2, 4.2, (0, 3), n=14)
 
 
 def _add_parked_plane(bldg, glass, x, y, yaw=0.0):
-    """Static GA high-wing airplane on tricycle landing gear parked on the apron."""
     c, s = math.cos(yaw), math.sin(yaw)
 
     def off(lx, ly):
         return x + lx * c - ly * s, y + lx * s + ly * c
 
     bldg.box_tile(*off(0.0, 0.0), 0.72, 6.4, 1.15, 1.18, (0, 3), yaw=yaw)
-    bldg.box_tile(*off(0.4, 0.0), 1.88, 1.55, 10.6, 0.18, (0, 3), yaw=yaw)  # high wing
-    bldg.box_tile(*off(-2.8, 0.0), 1.45, 0.75, 3.1, 0.12, (0, 3), yaw=yaw)  # h-stab
-    bldg.box_tile(*off(-2.8, 0.0), 1.50, 1.05, 0.14, 1.45, (3, 2), yaw=yaw)  # v-fin
-    bldg.box_tile(*off(1.6, 0.0), 1.32, 1.2, 1.18, 0.56, (1, 3), yaw=yaw)  # cabin trim
+    bldg.box_tile(*off(0.4, 0.0), 1.88, 1.55, 10.6, 0.18, (0, 3), yaw=yaw)
+    bldg.box_tile(*off(-2.8, 0.0), 1.45, 0.75, 3.1, 0.12, (0, 3), yaw=yaw)
+    bldg.box_tile(*off(-2.8, 0.0), 1.50, 1.05, 0.14, 1.45, (3, 2), yaw=yaw)
+    bldg.box_tile(*off(1.6, 0.0), 1.32, 1.2, 1.18, 0.56, (1, 3), yaw=yaw)
     glass.box_tile(*off(1.75, 0.0), 1.38, 1.05, 1.20, 0.46, (0, 0), yaw=yaw)
-    # Tricycle landing gear struts + tires resting on z=0.
     for lx, ly in ((2.3, 0.0), (-0.1, 1.15), (-0.1, -1.15)):
         bldg.box_tile(*off(lx, ly), 0.22, 0.12, 0.12, 0.56, (1, 3), yaw=yaw)
         bldg.box_tile(*off(lx, ly), 0.0, 0.48, 0.18, 0.48, (1, 3), yaw=yaw)
-    # Wing struts.
     for sy in (-1.0, 1.0):
         bldg.box_tile(*off(0.4, sy * 1.45), 0.85, 0.10, 1.9, 0.10, (1, 3), yaw=yaw)
 
@@ -966,78 +1236,15 @@ def _add_truck(bldg, glass, x, y, yaw=0.0, body_tile=(3, 3)):
     bldg.box_tile(*off(0.0, 0.0), 0.45, 5.4, 2.1, 1.2, body_tile, yaw=yaw)
     bldg.box_tile(*off(1.4, 0.0), 1.55, 2.1, 2.0, 1.0, body_tile, yaw=yaw)
     glass.box_tile(*off(1.5, 0.0), 1.65, 1.9, 2.04, 0.72, (0, 0), yaw=yaw)
-    bldg.box_tile(*off(-1.1, 0.0), 0.45, 3.2, 2.15, 1.55, (0, 3), yaw=yaw)  # cargo / fuel tank
+    bldg.box_tile(*off(-1.1, 0.0), 0.45, 3.2, 2.15, 1.55, (0, 3), yaw=yaw)
     for lx in (-1.7, 1.7):
         for ly in (-1.02, 1.02):
             bldg.box_tile(*off(lx, ly), 0.0, 0.78, 0.30, 0.78, (1, 3), yaw=yaw)
 
 
-def _build_mountains(folder):
-    """Smooth-shaded 3D layered foothills and snow-capped alpine mountain ring."""
-    hills = MeshBuilder("hills")
-    seg = 240
-    # Two concentric continuous 3D ranges: forested foothills + high alpine peaks.
-    ranges = (
-        (1850.0, 2500.0, 95.0, 62.0, 0.44, 0.0),    # inner forested foothills (green -> rock)
-        (2750.0, 3950.0, 260.0, 165.0, 1.00, 1.7),  # outer alpine peaks (forest -> rock -> snow peaks, sky visible above)
-    )
-    rings = 7
-    for r_inner, r_outer, h_base, h_amp, v_max, phase in ranges:
-        grid = []
-        for j in range(rings + 1):
-            t = j / rings  # 0=inner valley toe, 0.65=crest, 1.0=outer back slope
-            # Asymmetric ridge profile peaking at t=0.68.
-            prof = math.sin(min(1.0, t / 0.68) * math.pi * 0.5) if t <= 0.68 else math.cos(((t - 0.68) / 0.32) * math.pi * 0.42)
-            r_ring = r_inner + (r_outer - r_inner) * t
-            row_pts = []
-            for i in range(seg + 1):
-                a = i * math.tau / seg
-                h_crest = h_base + h_amp * (
-                    0.44 * math.sin(3 * a + phase)
-                    + 0.27 * math.cos(7 * a - phase * 1.4)
-                    + 0.19 * math.sin(13 * a + phase * 2.1)
-                    + 0.10 * math.cos(23 * a)
-                )
-                z = -3.0 + (h_crest + 3.0) * (prof ** 1.15)
-                x = 75.0 + r_ring * math.cos(a)
-                y = r_ring * math.sin(a)
-                u = (i / seg) * 4.0
-                # OBJ v=0 maps to bottom of mountains.jpg (forest); v=1 maps to top (snow peaks).
-                v = v_max * min(1.0, max(0.0, z / 380.0))
-                row_pts.append(((x, y, z), (u, v)))
-            grid.append(row_pts)
-
-        # Compute smooth per-vertex normals across the terrain grid.
-        normals = []
-        for j in range(rings + 1):
-            nrows = []
-            for i in range(seg + 1):
-                pL = grid[j][max(0, i - 1)][0]
-                pR = grid[j][min(seg, i + 1)][0]
-                pD = grid[max(0, j - 1)][i][0]
-                pU = grid[min(rings, j + 1)][i][0]
-                tx, ty, tz = pR[0] - pL[0], pR[1] - pL[1], pR[2] - pL[2]
-                bx, by, bz = pU[0] - pD[0], pU[1] - pD[1], pU[2] - pD[2]
-                nx, ny, nz = ty * bz - tz * by, tz * bx - tx * bz, tx * by - ty * bx
-                if nz < 0:
-                    nx, ny, nz = -nx, -ny, -nz
-                L = math.hypot(nx, ny, nz) or 1.0
-                nrows.append((nx / L, ny / L, nz / L))
-            normals.append(nrows)
-
-        for j in range(rings):
-            for i in range(seg):
-                p0, uv0 = grid[j][i]
-                p1, uv1 = grid[j][i + 1]
-                p2, uv2 = grid[j + 1][i + 1]
-                p3, uv3 = grid[j + 1][i]
-                hills.add_quad(p0, p1, p2, p3, uv0, uv1, uv2, uv3,
-                               normals[j][i], normals[j][i + 1], normals[j + 1][i + 1], normals[j + 1][i])
-    hills.write(folder)
-
-
 def landscape(folder):
     rng = random.Random(3027)
+    _build_rolling_terrain(folder)
     _build_mountains(folder)
 
     bldg = MeshBuilder("buildings")
@@ -1050,7 +1257,7 @@ def landscape(folder):
     def mark_bldg(x, y, r):
         building_boxes.append((x, y, r))
 
-    # --- 1. Airfield Complex (hangars, control tower, water tower, fuel farm, parked aircraft, trucks) ---
+    # --- 1. Airfield Complex ---
     _add_pitched_building(bldg, glass, 42, 34, 26, 16, 5.8, 2.8, (0, 0), (2, 0), door_tile=(1, 0))
     mark_bldg(42, 34, 19)
     _add_pitched_building(bldg, glass, 74, 38, 18, 12, 4.6, 2.2, (0, 0), (2, 0), door_tile=(1, 0))
@@ -1059,20 +1266,16 @@ def landscape(folder):
     mark_bldg(158, -44, 16)
     _add_pitched_building(bldg, glass, 182, -45, 13, 10, 4.0, 1.9, (0, 0), (2, 0), door_tile=(1, 0))
     mark_bldg(182, -45, 11)
-
     _add_control_tower(bldg, glass, 15, 31)
     mark_bldg(15, 31, 9)
     _add_water_tower(bldg, 96, 46)
     mark_bldg(96, 46, 8)
-
-    # Aviation fuel farm (twin white tanks on concrete pad).
     bldg.box_tile(86, 20, 0.0, 10.5, 6.5, 0.3, (3, 1))
     for fy in (18.4, 21.6):
         bldg.box_tile(86, fy, 0.3, 6.8, 1.9, 1.9, (0, 3))
         bldg.box_tile(86, fy, 2.2, 0.5, 0.5, 0.5, (3, 3))
     mark_bldg(86, 20, 8)
 
-    # Parked GA airplanes & service trucks on apron.
     _add_parked_plane(bldg, glass, 24, 19, yaw=-0.45)
     _add_parked_plane(bldg, glass, 58, 19, yaw=0.20)
     _add_parked_plane(bldg, glass, 140, -34, yaw=1.35)
@@ -1080,7 +1283,6 @@ def landscape(folder):
     _add_truck(bldg, glass, 36, 47, yaw=1.55, body_tile=(1, 2))
     _add_truck(bldg, glass, 150, -30, yaw=-0.6, body_tile=(0, 3))
 
-    # Red/white windsock mast, runway edge markers, and perimeter fence posts.
     bldg.cylinder_tile(14, 10, 0.0, 4.9, 0.12, 0.09, (3, 2), n=8)
     for i in range(4):
         bldg.box_tile(14.35 + i * 0.36, 10.0, 4.55 - i * 0.06, 0.38, 0.36 - i * 0.06, 0.34 - i * 0.06,
@@ -1093,82 +1295,141 @@ def landscape(folder):
         if not (6 <= x <= 98):
             bldg.box_tile(x, 19, 0.0, 0.16, 0.16, 0.85, (0, 2))
 
-    # --- 2. Rural Village (North-East & South-West neighborhoods: ~54 varied houses & cottages) ---
+    # --- 2. Four Rural Towns / Villages (~110 varied houses, shops, garages, water towers) ---
     house_walls = [(0, 1), (1, 1), (0, 2), (1, 2), (2, 3)]
     house_roofs = [(2, 1), (2, 2), (2, 0)]
     village_lots = []
-    # North Village along streets y=180, 240, 300.
+    # (a) North Village
     for row_y in (162, 198, 222, 258, 282, 318):
         for x0 in range(178, 430, 34):
             if any(abs(x0 - xr) < 11 for xr in (160, 245, 330, 415)):
                 continue
             village_lots.append((x0 + rng.uniform(-4, 4), row_y + rng.uniform(-3, 3), rng.choice([0.0, math.pi])))
-    # South-West Hamlet along streets y=-140, -210, -280.
+    # (b) South-West Hamlet
     for row_y in (-122, -158, -192, -228, -262, -298):
         for x0 in range(-340, -120, 42):
             if any(abs(x0 - xr) < 12 for xr in (-360, -260, -160)):
                 continue
             village_lots.append((x0 + rng.uniform(-5, 5), row_y + rng.uniform(-4, 4), rng.choice([0.0, math.pi * 0.5])))
+    # (c) East Valley Town (around x=840..1160, y=-300..-100)
+    for row_y in (-104, -142, -180, -222, -260, -298):
+        for x0 in range(840, 1160, 44):
+            if any(abs(x0 - xr) < 14 for xr in (860, 980, 1100)):
+                continue
+            village_lots.append((x0 + rng.uniform(-5, 5), row_y + rng.uniform(-4, 4), rng.choice([0.0, math.pi])))
+    _add_water_tower(bldg, 1020, -160)
+    mark_bldg(1020, -160, 10)
+    # (d) North-East Foothill Town (around x=840..1160, y=580..800)
+    for row_y in (582, 622, 668, 712, 758, 798):
+        for x0 in range(840, 1160, 48):
+            if any(abs(x0 - xr) < 14 for xr in (860, 990, 1120)):
+                continue
+            village_lots.append((x0 + rng.uniform(-5, 5), row_y + rng.uniform(-4, 4), rng.choice([0.0, math.pi * 0.5])))
 
     for idx, (hx, hy, hyaw) in enumerate(village_lots):
-        if abs(hx - _creek_x(hy)) < 16:
+        if abs(hx - _creek_x(hy)) < 20:
             continue
-        w = rng.uniform(9.0, 14.5)
-        d = rng.uniform(7.2, 10.5)
-        h = rng.choice([3.6, 4.0, 5.8, 6.4])
-        roof_h = rng.uniform(2.0, 3.0)
+        w = rng.uniform(9.0, 15.0)
+        d = rng.uniform(7.2, 10.8)
+        h = rng.choice([3.6, 4.2, 5.8, 6.6])
+        roof_h = rng.uniform(2.0, 3.2)
         wt = house_walls[(idx * 3 + int(abs(hx))) % len(house_walls)]
         rt = house_roofs[(idx + int(abs(hy))) % len(house_roofs)]
         _add_pitched_building(bldg, glass, hx, hy, w, d, h, roof_h, wt, rt, yaw=hyaw, chimney=(idx % 2 == 0))
         mark_bldg(hx, hy, max(w, d) * 0.78)
-        # Occasional backyard garage or parked truck.
         if idx % 3 == 0:
             gx, gy = hx + w * 0.72, hy + 2.5
             _add_pitched_building(bldg, glass, gx, gy, 5.5, 4.8, 2.8, 1.3, wt, rt, yaw=hyaw, windows=False)
             mark_bldg(gx, gy, 5.5)
 
-    # --- 3. Scattered Valley Farmsteads (16 farms: red barns, twin steel silos, farmhouses, sheds) ---
+    # --- 3. 26 Valley & Hillside Farmsteads (barns, silos, farmhouses across +-2400 m) ---
     farms = (
         (535, 145), (820, 275), (-620, 180), (225, -610), (-370, -483),
         (680, -340), (-720, -280), (-140, 520), (540, 520), (-580, 510),
         (890, -110), (-880, 45), (120, -380), (410, -290), (-210, 260), (760, 540),
+        (1680, 620), (1750, -980), (-1650, 940), (-1680, -1120), (350, 1650),
+        (-320, -1520), (2180, -260), (-2180, 240), (1120, 1680), (-1150, -1680),
     )
     for fi, (fx, fy) in enumerate(farms):
         yaw = rng.uniform(-0.35, 0.35)
         _add_pitched_building(bldg, glass, fx, fy, 19, 11, 4.8, 3.2, (3, 0), (2, 2), yaw=yaw, door_tile=(1, 0))
-        mark_bldg(fx, fy, 15)
-        # Galvanized steel grain silos beside barn.
+        mark_bldg(fx, fy, 16)
         for s_off in (12.5, 18.2):
-            bldg.cylinder_tile(fx + s_off, fy + 2.5, 0.0, 9.2, 2.4, 2.4, (0, 3), n=14)
-            bldg.cylinder_tile(fx + s_off, fy + 2.5, 9.2, 2.0, 2.55, 0.18, (2, 0), n=14)
-            mark_bldg(fx + s_off, fy + 2.5, 4.5)
-        # Farmhouse & equipment shed.
+            zs = terrain_z(fx + s_off, fy + 2.5)
+            bldg.cylinder_tile(fx + s_off, fy + 2.5, zs - 2.0, 11.2, 2.4, 2.4, (0, 3), n=12)
+            bldg.cylinder_tile(fx + s_off, fy + 2.5, zs + 9.2, 2.0, 2.55, 0.18, (2, 0), n=12)
+            mark_bldg(fx + s_off, fy + 2.5, 4.8)
         _add_pitched_building(bldg, glass, fx + 34, fy - 18, 12.5, 9.0, 4.2, 2.3,
                               house_walls[fi % len(house_walls)], house_roofs[fi % len(house_roofs)],
                               yaw=yaw, chimney=True)
         mark_bldg(fx + 34, fy - 18, 11)
 
-    # --- 4. Dense Forests, Treelines, Creek Groves & Village Trees (~2,200+ textured trees!) ---
+    # --- 4. Random Valley & Hilltop Infrastructure (wind farm, radio towers, pylons, solar, industrial, bridges) ---
+    # 12 Hilltop Wind Turbines along the North Wind Ridge, East Butte, and South Highland!
+    turbines = (
+        (140, 940), (260, 960), (380, 980), (500, 955), (620, 920),
+        (1240, 280), (1350, 200), (1460, 130),
+        (180, -1100), (330, -1130), (480, -1105), (-1420, 560),
+    )
+    for ti, (tx, ty) in enumerate(turbines):
+        _add_wind_turbine(bldg, tx, ty, yaw=-0.45 + 0.12 * (ti % 3), blade_phase=ti * 0.72)
+        mark_bldg(tx, ty, 24)
+
+    # 7 Hilltop Broadcast / Telecom / Fire-Lookout Towers on prominent hilltops!
+    towers = (
+        (-620, 1280, 54.0), (1450, -520, 52.0), (-1380, -680, 48.0),
+        (-1480, 620, 46.0), (2150, 1250, 56.0), (2100, -1480, 54.0), (380, 1080, 44.0),
+    )
+    for tx, ty, th in towers:
+        _add_radio_tower(bldg, tx, ty, height=th)
+        mark_bldg(tx, ty, 16)
+
+    # 16 High-Voltage Steel Transmission Pylons marching across the valley & hills!
+    for i in range(16):
+        px = -2250.0 + i * 310.0
+        py = -760.0 + 140.0 * math.sin(i * 0.45)
+        if abs(px - _creek_x(py)) < 25:
+            px += 40.0
+        _add_power_pylon(bldg, px, py, yaw=0.0)
+        mark_bldg(px, py, 14)
+
+    # 2 Photovoltaic Solar Farms + 3 Industrial Logistics Yards + 4 River Bridges!
+    _add_solar_farm(bldg, glass, 580, -120, rows=5, cols=6)
+    mark_bldg(605, -105, 42)
+    _add_solar_farm(bldg, glass, -840, 320, rows=4, cols=6)
+    mark_bldg(-815, 335, 38)
+
+    for ix, iy, iyaw in ((660, 290, 0.12), (-980, -420, -0.20), (1560, 80, 0.35)):
+        _add_industrial_yard(bldg, glass, ix, iy, yaw=iyaw)
+        mark_bldg(ix, iy, 48)
+
+    for by in (-1520, -760, 62, 760, 1520):
+        _add_bridge(bldg, by)
+        mark_bldg(_creek_x(by), by, 26)
+
+    # --- 5. Dense Forests Across the Entire 6.4 x 6.4 km Valley & Hills (~5,200+ textured trees!) ---
     tree_spots = []
 
-    def try_tree(x, y, conifer_prob=0.62, h_min=6.5, h_max=15.0):
+    def try_tree(x, y, conifer_prob=0.65, h_min=7.0, h_max=16.5):
+        if abs(x) > 2950 or abs(y) > 2950:
+            return
         if not _clear_for_tree(x, y, building_boxes):
             return
         h = rng.uniform(h_min, h_max)
-        tree_spots.append((x, y, h, rng.random() < conifer_prob))
+        near = (abs(x - 100.0) < 620.0 and abs(y) < 420.0)
+        tree_spots.append((x, y, h, rng.random() < conifer_prob, near))
 
-    # (a) Thick scenic airfield perimeter treeline (framing the runway view immediately on launch!).
+    # (a) Lush scenic airfield perimeter treeline.
     for y_band, x0, x1, step in (
-        (-40, -140, 320, 7.5), (-58, -180, 360, 7.0), (-82, -220, 420, 8.0),
-        (56, -150, 330, 8.5), (78, -200, 420, 7.2), (102, -220, 440, 8.5),
+        (-40, -140, 320, 8), (-58, -180, 360, 7), (-82, -220, 420, 8),
+        (56, -150, 330, 9), (78, -200, 420, 8), (102, -220, 440, 9),
     ):
-        for gx in range(x0, x1, int(step)):
+        for gx in range(x0, x1, step):
             try_tree(gx + rng.uniform(-3.0, 3.0), y_band + rng.uniform(-7.0, 7.0),
                      conifer_prob=0.68, h_min=7.5, h_max=15.5)
 
-    # West approach grove & East end pines (offset outside approach corridor).
-    for gx in range(-260, -48, 12):
-        for gy in range(-75, 76, 12):
+    for gx in range(-260, -48, 13):
+        for gy in range(-75, 76, 13):
             if -24 <= gy <= 24 and gx > -95:
                 continue
             try_tree(gx + rng.uniform(-4.5, 4.5), gy + rng.uniform(-4.5, 4.5),
@@ -1180,38 +1441,48 @@ def landscape(folder):
             try_tree(gx + rng.uniform(-5.0, 5.0), gy + rng.uniform(-5.0, 5.0),
                      conifer_prob=0.62, h_min=7.5, h_max=15.0)
 
-    # (b) 18 dense valley woodlots (~1,250 forest trees across +-1000 m!).
+    # (b) 41 dense forest woodlots & hillside conifer stands across +-2800 m (~3,400 trees!).
     for cx, cy, rx, ry in _woodlot_zones():
-        count = int(rx * ry / 145)
-        c_prob = 0.78 if (cx + cy) % 2 == 0 else 0.48
+        area_scale = 185 if (abs(cx) < 700 and abs(cy) < 700) else 680
+        count = max(35, min(145, int(rx * ry / area_scale)))
+        z_center = terrain_z(cx, cy)
+        c_prob = 0.84 if z_center > 35.0 else (0.72 if (cx + cy) % 2 == 0 else 0.48)
         for _ in range(count):
             ang = rng.uniform(0.0, math.tau)
             rad = math.sqrt(rng.random())
             tx = cx + math.cos(ang) * rx * rad
             ty = cy + math.sin(ang) * ry * rad
-            try_tree(tx, ty, conifer_prob=c_prob, h_min=7.5, h_max=17.5)
+            try_tree(tx, ty, conifer_prob=c_prob, h_min=8.0, h_max=18.5)
 
-    # (c) Winding tree-lined river corridor along the valley creek.
-    for ym in range(-920, 920, 11):
+    # (c) Natural scattered hillside & valley-wide trees so no region feels barren (~950 trees!).
+    for _ in range(950):
+        tx = rng.uniform(-2700.0, 2700.0)
+        ty = rng.uniform(-2700.0, 2700.0)
+        tz = terrain_z(tx, ty)
+        try_tree(tx, ty, conifer_prob=0.80 if tz > 30.0 else 0.50, h_min=8.5, h_max=19.0)
+
+    # (d) Winding tree-lined river corridor across the full +-2600 m valley.
+    for ym in range(-2600, 2600, 18):
         cx = _creek_x(ym)
         for side in (-1.0, 1.0):
-            if rng.random() < 0.80:
-                try_tree(cx + side * rng.uniform(11.0, 21.0), ym + rng.uniform(-4.0, 4.0),
-                         conifer_prob=0.35, h_min=7.0, h_max=14.5)
+            if rng.random() < 0.78:
+                try_tree(cx + side * rng.uniform(13.0, 26.0), ym + rng.uniform(-5.0, 5.0),
+                         conifer_prob=0.35, h_min=7.5, h_max=15.0)
 
-    # (d) Hedgerows, village yard trees, and farm windbreaks.
+    # (e) Farm windbreaks & village yard trees.
     for fx, fy in farms:
-        for i in range(14):
-            try_tree(fx - 55 + 8.5 * i, fy + 26 + rng.uniform(-4, 4), conifer_prob=0.72, h_min=7.0, h_max=13.5)
+        for i in range(10):
+            try_tree(fx - 45 + 9.5 * i, fy + 26 + rng.uniform(-4, 4), conifer_prob=0.72, h_min=7.0, h_max=14.0)
     for hx, hy, _ in village_lots:
-        for _ in range(2):
-            try_tree(hx + rng.uniform(-14, 14), hy + rng.uniform(-12, 12), conifer_prob=0.30, h_min=6.0, h_max=11.5)
+        if rng.random() < 0.75:
+            try_tree(hx + rng.uniform(-14, 14), hy + rng.uniform(-12, 12), conifer_prob=0.32, h_min=6.5, h_max=12.0)
 
-    for tx, ty, th, is_conifer in tree_spots:
+    for tx, ty, th, is_conifer, near in tree_spots:
+        tz = terrain_z(tx, ty)
         if is_conifer:
-            _add_conifer(trunks, conifers, tx, ty, th, rng)
+            _add_conifer(trunks, conifers, tx, ty, tz, th, rng, detail=near)
         else:
-            _add_deciduous(trunks, deciduous, tx, ty, th, rng)
+            _add_deciduous(trunks, deciduous, tx, ty, tz, th, rng, detail=near)
 
     bldg.write(folder)
     glass.write(folder)

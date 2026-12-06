@@ -74,20 +74,25 @@ GNSS_EMPTY = (1024, 1024, 1024, 1024, 0)
 GNSS_FIELDS = ("gnss_east_m","gnss_north_m","gnss_east_m_s","gnss_north_m_s")
 
 
-def wide_fix_format(state, previous_stamp, wide):
+def wide_fix_format(state, previous_stamp, wide, extended=False):
+    scale = int(wide) if not isinstance(wide, bool) else (1 if wide else 0)
     stamp = state["gnss_sim_ns"]
     if stamp is None or stamp == previous_stamp or state["sim_ns"]-stamp >= 150_000_000:
-        return wide
+        return scale if extended else bool(scale)
     values = [state[k] for k in GNSS_FIELDS]
     if not all(map(math.isfinite, values)):
-        return wide
+        return scale if extended else bool(scale)
     pos = max(abs(v) for v in values[:2])
     speed = max(abs(v) for v in values[2:])
-    return pos > 35 or speed > 5 or (wide and (pos >= 30 or speed >= 4))
+    if extended and (pos > 900 or speed > 24 or (scale == 2 and (pos >= 800 or speed >= 20))):
+        return 2
+    next_wide = pos > 35 or speed > 5 or (scale >= 1 and (pos >= 30 or speed >= 4))
+    return (1 if next_wide else 0) if extended else next_wide
 
 
 def receiver_gnss(state, previous, row, wide=False):
     """Reconstruct each fix, including retained, invalid and sequence-wrap cases."""
+    scale = int(wide) if not isinstance(wide, bool) else (1 if wide else 0)
     stamp, word, seq = previous
     observed = state["gnss_sim_ns"]
     if observed is not None:
@@ -95,9 +100,10 @@ def receiver_gnss(state, previous, row, wide=False):
         require(age >= 0 and (stamp is None or observed >= stamp), "GNSS timestamp is future or regressed")
         if age < 150_000_000:
             values = [state[key] for key in GNSS_FIELDS]
+            lsbs = ((.04,.04,.01,.01), (1.,1.,.025,.025), (4.,4.,.05,.05))[scale]
             codes = [1024+round(v/lsb) if math.isfinite(v) else -1
-                     for v,lsb in zip(values,(1.,1.,.025,.025) if wide else (.04,.04,.01,.01))]
-            valid = all(0 < c < 2047 for c in codes) and (not wide or all(24<=c<=2024 for c in codes[:2]))
+                     for v,lsb in zip(values, lsbs)]
+            valid = all(0 < c < 2047 for c in codes) and (scale == 0 or all(24<=c<=2024 for c in codes[:2]))
             if observed != stamp and valid:
                 seq = seq % 2047 + 1
             expected = tuple([*codes,seq]) if valid else GNSS_EMPTY
@@ -163,7 +169,8 @@ def audit(folder, meta):
     source = meta["source"]
     pressure_state, prior_pressure = None, (None, 0, 0)
     vtol = source in ("vtol-script","vtol-buttons","vtol-airplane","vtol-yaw-release","xbox-vtol") or meta.get("vtol_hover_regression",False)
-    wide = False
+    extended = bool(meta.get("extended_gnss_range", False))
+    wide = 0 if extended else False
     assisted = vtol or source in ("assisted-script","xbox-assisted","assisted-incident","assisted-ringdown","assisted-reversals")
     prior_gnss = (None, GNSS_EMPTY, 0)
     require(assisted or source in ("xbox","xbox-replay","scripted-crsf","altitude-script","xbox-altitude"), "unrecognized pilot source")
@@ -220,8 +227,11 @@ def audit(folder, meta):
                         prior_pressure, extension = controller_pressure(pressure_state, prior_pressure, row)
                         if assisted:
                             if vtol:
-                                wide = wide_fix_format(pressure_state,prior_gnss[0],wide)
-                                if wide and prior_pressure[0] is not None:
+                                wide = wide_fix_format(pressure_state,prior_gnss[0],wide,extended=extended)
+                                scale_now = int(wide) if not isinstance(wide, bool) else (1 if wide else 0)
+                                if scale_now == 2 and prior_pressure[0] is not None:
+                                    extension[0] = 0x5a7
+                                elif scale_now == 1 and prior_pressure[0] is not None:
                                     extension[0] = 0x5a6
                             prior_gnss,gnss = receiver_gnss(pressure_state,prior_gnss,row,wide)
                             require(row["channels"][7:] == extension+gnss, "assisted sensor fields differ on UART")
